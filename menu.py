@@ -67,6 +67,9 @@ def draw_icon(p, name, color):
         path.cubicTo(-9, -1, -5, -8, 0, -8)
         path.cubicTo(5, -8, 9, -1, 0, 8)
         path.addEllipse(QPointF(0, -2.5), 1.8, 1.8)
+    elif name == "focus":  # a clock
+        path.addEllipse(QPointF(0, 0), 7.5, 7.5)
+        line((0, -4.2), (0, 0), (3, 2))
     elif name == "battery":
         path.addRoundedRect(QRectF(-8, -4.5, 14, 9), 2, 2)
         line((8, -1.5), (8, 1.5))

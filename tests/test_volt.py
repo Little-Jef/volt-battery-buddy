@@ -93,6 +93,8 @@ class VoltTest(unittest.TestCase):
         self.hour = 14
         buddy.Buddy.today = staticmethod(lambda: self.date)
         self.date = date(2026, 6, 10)
+        self.skipped = 0
+        buddy.Buddy.seconds = lambda volt: volt.clock + self.skipped
         self.volt = buddy.Buddy()
         self.volt.timer.stop()
         self.volt.show()
@@ -582,6 +584,89 @@ class VoltTest(unittest.TestCase):
         self.volt.panel.dance.setChecked(False)
         self.assertFalse(self.volt.rig.headphones)
         self.assertNotIn("dance", self.signs_during(60))
+
+    def test_focus_is_quiet_then_celebrates_and_nags(self):
+        self.land_on_window()
+        self.assertTrue(self.volt.told("focus")[0])
+        self.volt.senses.play(True)
+        self.run_for(6)
+        self.assertEqual((self.volt.feet.y(), self.volt.perch.window), (self.area.bottom() + 1, None))
+        self.assertEqual(self.volt.rig.page[:2], ("25 min", "Focus"))
+        spot, self.volt.next_walk, self.volt.next_act = QPointF(self.volt.feet), 0, 0
+        self.volt.desktop.popup = (300, 40)
+        signs = self.signs_during(100)
+        self.assertEqual((self.volt.state, self.volt.feet), ("stand", spot))
+        self.assertFalse(signs & {"dance", "huff", "hop", "Ooh, music!"})
+        self.assertIn("24 min left", self.volt.told("status")[1])
+        self.skipped += 24 * 60
+        signs = set()
+        seen = self.run_for(6, each=lambda _t: signs.add(self.volt.sign_text()[0]))
+        self.assertIn("trick", seen)
+        self.assertIn("Time for a break!", signs)
+        self.assertIn("Go stretch!", self.signs_during(100))
+        self.assertEqual(self.volt.focus[0], "break")
+        self.skipped += 5 * 60
+        self.assertIn("Break's over. Ready?", self.signs_during(9))
+        self.assertIsNone(self.volt.focus)
+
+    def test_focus_can_be_stopped_and_refuses_nonsense(self):
+        self.run_for(1)
+        for text in ("0", "-5", "181", "soon", "1e3"):
+            self.assertFalse(self.volt.told("focus", text)[0])
+        self.assertFalse(self.volt.told("focus", "stop")[0])
+        self.volt.show_menu()
+        self.pick("Focus for 25 minutes")
+        self.run_for(5)
+        self.assertEqual((self.volt.state, self.volt.sign_text()[1]), ("stand", "Focus"))
+        self.volt.show_menu()
+        self.pick("Stop the timer")
+        self.run_for(5)
+        self.assertEqual((self.volt.focus, self.volt.sign_text()[0]), (None, "60%"))
+
+    def test_focus_ending_while_you_are_away_or_locked(self):
+        self.volt.next_walk = 1e9
+        for hour in (14, 2):
+            self.hour = hour
+            self.volt.told("focus", "50")
+            self.run_for(5)
+            self.volt.desktop.idle = 999
+            self.run_for(5)
+            self.assertEqual(self.volt.state, "sleep")  # never the ceiling, so the time stays in view
+            self.skipped += 50 * 60
+            self.run_for(30)
+            self.assertEqual(self.volt.sign_text()[0], "Time for a break!")
+            self.assertEqual(round(self.volt.focus[2] - self.volt.focus[1]), 600)
+            self.volt.desktop.idle = 0
+            self.run_for(20)
+            self.volt.told("focus", "stop")
+            self.run_for(5)
+        self.volt.told("focus", "10")
+        self.run_for(5)
+        self.skipped += 3600  # locked for an hour
+        self.run_for(5)
+        self.assertEqual((self.volt.focus, self.volt.sign_text()[0]), (None, "Focus time done!"))
+
+    def test_focus_leaves_him_hidden_or_where_you_put_him(self):
+        self.run_for(1)
+        self.volt.told("hide")
+        self.run_for(5)
+        self.volt.told("focus", "10")
+        self.run_for(5)
+        self.assertEqual(self.volt.state, "tucked")
+        self.skipped += 600
+        self.run_for(3)
+        self.assertEqual(self.volt.state, "tucked")
+        self.assertLess(self.volt.rig.value["away"], 0.2)  # pops up to tell you
+        self.volt.told("focus", "stop")
+        self.volt.told("show")
+        self.run_for(12)
+        self.volt.feet = QPointF(400, 400)
+        self.volt.set_stay(True)
+        self.volt.settle()
+        spot = QPointF(self.volt.feet)
+        self.volt.told("focus")
+        self.run_for(8)
+        self.assertEqual(self.volt.feet, spot)
 
     def test_every_outfit_draws_in_every_mood(self):
         for outfit in (None, "santa", "hacker", "party", "witch"):

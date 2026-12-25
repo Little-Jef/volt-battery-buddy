@@ -49,6 +49,7 @@ SCALES = {"small": 0.8, "medium": 1.0, "large": 1.25}
 # Energy: how long between fidgets, between walks, and before he gets bored (in seconds)
 ENERGY = {"calm": (2.5, 3, math.inf), "normal": (1, 1, 600), "playful": (0.55, 0.5, 240)}
 NOTE_TIME, NOTE_PAGE = 8, 3.5   # seconds a message stays up, and each part of a long one
+FOCUS = 25                 # minutes, unless you ask for something else
 TRICKS = ("flip", "whirl", "toss", "loop")
 BEAT = 1.9                 # dance moves a second. He can't hear the music, only that there is some
 PET_DISTANCE = 170         # how much stroking counts as petting
@@ -100,6 +101,8 @@ class Buddy(QWidget):
         self.message, self.message_until = ("", "", ""), 0.0
         self.notes = deque()       # messages from the volt command, still to be shown
         self.note, self.note_since, self.note_until = [], 0.0, 0.0  # the one on his sign, in parts
+        self.focus = None          # the focus timer: "work" or "break", when it began, and its end
+        self.nags, self.next_nag = 0, 0.0
         self.queue = {}            # events waiting for a reaction: name -> (when, details)
         self.after_landing = None
         self.fly_x = 0.0
@@ -422,7 +425,8 @@ class Buddy(QWidget):
     def told(self, command, text=None, *_):
         """Do what the volt command asks. Returns whether he could, and what to print."""
         orders = {"say": self.told_say, "trick": self.told_trick, "outfit": self.told_outfit,
-                  "hide": self.told_hide, "show": self.told_show, "status": self.told_status}
+                  "hide": self.told_hide, "show": self.told_show, "status": self.told_status,
+                  "focus": self.told_focus}
         if command not in orders:
             return False, "Volt doesn't know that one. He may need a restart after an update."
         if command != "status":
@@ -478,6 +482,23 @@ class Buddy(QWidget):
             self.called()
         return True, ""
 
+    def told_focus(self, text):
+        if text == "stop":
+            if not self.focus:
+                return False, "The timer isn't running."
+            self.stop_focus()
+            return True, ""
+        try:
+            minutes = int(text or FOCUS)
+        except ValueError:
+            minutes = 0
+        if not 1 <= minutes <= 180:
+            return False, "Give him 1 to 180 minutes, or: volt focus stop"
+        if self.menu or self.held_by is not None:
+            return False, "Volt is busy. Try again in a moment."
+        self.start_focus(minutes)
+        return True, f"Focusing for {minutes} min. To stop early: volt focus stop"
+
     def told_status(self, _text):
         doing = {"sleep": "asleep", "hang": "asleep upside down", "tucked": "hiding in the corner",
                  "walk": "going for a walk", "fly": "flying", "chase": "chasing your mouse",
@@ -486,6 +507,9 @@ class Buddy(QWidget):
             doing = "dancing"
         elif self.rig.headphones and doing == "here":
             doing = "listening to music"
+        if self.focus:
+            left, label = self.focus_page()[:2]
+            doing += f", {label.lower()} timer has {left} left"
         return True, f"Volt: {doing}, feeling {self.feeling}"
 
     def hold_up(self):
@@ -507,6 +531,81 @@ class Buddy(QWidget):
             self.rig.kick(squash=-3, ear_l=-260, ear_r=260)
             if self.state == "stand" and self.act in (None, *FIDGETS):
                 self.do("tada", 1.1)
+
+    # --- the focus timer ------------------------------------------------
+    @staticmethod
+    def seconds():
+        """Real time. His own clock stops while the screen is off."""
+        return time.monotonic()
+
+    @property
+    def working(self):
+        return self.focus is not None and self.focus[0] == "work"
+
+    @property
+    def hushed(self):
+        """No wandering, chasing or dancing."""
+        return self.working or bool(self.settings.get("quiet"))
+
+    def start_focus(self, minutes=FOCUS):
+        """Keep time, sitting quietly in the corner."""
+        now = self.seconds()
+        self.focus = ("work", now, now + minutes * 60)
+        self.queue.pop("music", None)
+        self.say("Let's focus!", 3)
+        if self.state != "tucked" and not self.settings.get("stay"):
+            self.bug.hide()
+            self.perch = self.floor()
+            self.launch(crouch=False, x=self.corner().x())
+        elif self.state in ("sleep", "hang"):
+            self.wake()
+
+    def stop_focus(self):
+        self.focus = None
+        self.say("Timer stopped", 3)
+
+    def focus_page(self):
+        kind, _start, end = self.focus
+        return (f"{max(math.ceil((end - self.seconds()) / 60), 1)} min",
+                "Focus" if kind == "work" else "Break", "")
+
+    def focus_done(self):
+        """How far along the timer is, in percent."""
+        _kind, start, end = self.focus
+        return round(clamp((self.seconds() - start) / (end - start), 0, 1) * 100)
+
+    def mind_the_timer(self):
+        if not self.focus:
+            return
+        kind, start, end = self.focus
+        now = self.seconds()
+        if kind == "work" and now >= end:
+            rest = clamp((end - start) / 5, 60, 900)  # 5 minutes after 25
+            if now < end + rest:
+                self.focus = ("break", end, end + rest)
+                self.nags, self.next_nag = 0, now + 90
+                self.notes.appendleft(["Time for a break!"])
+            else:  # the computer was locked, so you've already had one
+                self.focus = None
+                self.notes.appendleft(["Focus time done!"])
+            self.celebrate()
+        elif kind == "break" and now >= end:
+            self.focus = None
+            self.notes.appendleft(["Break's over. Ready?"])
+        elif (kind == "break" and now >= self.next_nag and self.nags < 3 and self.away < 20
+                and self.state == "stand" and not self.hushed):
+            self.nags, self.next_nag = self.nags + 1, now + 75
+            self.say(("Go stretch!", "Look outside!", "Still here?!")[self.nags - 1], 5)
+            self.interrupt()
+            self.do("huff", FIDGETS["huff"])
+
+    def celebrate(self):
+        self.last_push = self.clock
+        self.rig.burst("spark", 40, y=-100)
+        if self.state in ("sleep", "hang"):
+            self.wake()
+        if self.state in ("stand", "walk", "crouch", "fly") and not self.to_ceiling:
+            self.when_landed(lambda: self.do_trick("flip"))
 
     # --- feelings and clothes -------------------------------------------
     def feel_event(self, name):
@@ -730,6 +829,8 @@ class Buddy(QWidget):
 
     @property
     def energy(self):
+        if self.working:
+            return ENERGY["calm"]
         return ENERGY.get(self.settings.get("energy"), ENERGY["normal"])
 
     def setting_changed(self, name):
@@ -789,7 +890,9 @@ class Buddy(QWidget):
                          bool(self.settings.get("stay")))]
         if not hidden and not resting:
             things.append(Item("Change outfit", "outfit", lambda: self.when_landed(self.next_outfit)))
-        rest = [Item("Battery panel", "battery", self.toggle_panel)]
+        rest = [Item("Stop the timer", "focus", self.stop_focus) if self.focus else
+                Item(f"Focus for {FOCUS} minutes", "focus", self.start_focus),
+                Item("Battery panel", "battery", self.toggle_panel)]
         if not hidden:
             rest.append(Item("Minimize to corner", "minimize", self.minimize))
         rest.append(Item("Quit Volt", "quit", self.leave))
@@ -954,7 +1057,7 @@ class Buddy(QWidget):
             self.act = None
 
     def can_dance(self):
-        return (self.rig.headphones and not self.settings.get("quiet") and not self.hot
+        return (self.rig.headphones and not self.hushed and not self.hot
                 and (self.info["percent"] > 20 or self.info["plugged"]))
 
     def react_music(self, _details):
@@ -1013,8 +1116,9 @@ class Buddy(QWidget):
         """Follow the window you're using, and notice when you go away."""
         self.check_time()
         self.wear_headphones()
+        self.mind_the_timer()
         popup = self.desktop.new_popup()
-        if popup and self.clock - self.last_ping > 6:
+        if popup and not self.working and self.clock - self.last_ping > 6:
             self.last_ping = self.clock
             if self.state in ("sleep", "hang"):  # just an ear twitch
                 self.rig.kick(ear_l=-260)
@@ -1038,7 +1142,7 @@ class Buddy(QWidget):
         resting = self.state == "stand" and self.act in (None, *FIDGETS)
         if sleepy and resting and not self.panel.opened:
             self.interrupt()
-            if self.night and not self.settings.get("stay"):
+            if self.night and not self.settings.get("stay") and not self.working:
                 self.perch = self.ceiling()
                 self.launch(ceiling=True)
             else:
@@ -1048,7 +1152,7 @@ class Buddy(QWidget):
             return
         if window and window.kind == "other":  # a dialog or menu: stay put
             return
-        if window and window.kind == "normal":
+        if window and window.kind == "normal" and not self.working:
             wanted = self.perch_on(window) or self.floor(self.monitor_of(window))
         else:
             wanted = self.floor()
@@ -1216,7 +1320,7 @@ class Buddy(QWidget):
             self.start_chase(6)
             return
         if not busy and not self.act and not self.settings.get("stay") \
-                and not self.settings.get("quiet") and self.clock > self.next_walk and self.perch.right - self.perch.left > 60:
+                and not self.hushed and self.clock > self.next_walk and self.perch.right - self.perch.left > 60:
             self.walk_to = clamp(self.feet.x() + random.choice((-1, 1)) * random.uniform(70, 280),
                                  self.perch.left, self.perch.right)
             self.go("walk")
@@ -1224,6 +1328,8 @@ class Buddy(QWidget):
 
     def ideas(self):
         """What he might do next, given his mood and what he's wearing."""
+        if self.working:
+            return ["look_left", "look_right", "ear_flick", "read_sign"]
         ideas = [act for act in FIDGETS if act not in ("hack", "festive", "huff", "dance")]
         ideas += FAVOURITES[self.feeling]
         if self.night:
@@ -1238,7 +1344,7 @@ class Buddy(QWidget):
 
     def bored(self):
         """Only chase when you're around, moving the mouse, and he isn't tired or saving power."""
-        return (self.clock - self.last_attention > self.energy[2] and not self.settings.get("quiet")
+        return (self.clock - self.last_attention > self.energy[2] and not self.hushed
                 and not self.settings.get("stay") and not self.night and not self.hot
                 and not self.bug.isVisible() and self.clock - self.cursor_moved < 1
                 and (self.info["percent"] > 30 or self.info["plugged"]))
@@ -1519,7 +1625,8 @@ class Buddy(QWidget):
                 if random.random() < dt * 9:
                     rig.burst("crumb", x=random.uniform(-6, 6), y=-58)
         big, small, icon = self.sign_text()
-        rig.show(big, small, info["percent"], icon)
+        timing = self.focus and (big, small, icon) == self.focus_page()
+        rig.show(big, small, self.focus_done() if timing else info["percent"], icon)
 
     def pose_wait(self, aim):
         """The menu is open: a little flourish, then he shows it to you."""
@@ -1662,6 +1769,8 @@ class Buddy(QWidget):
             return self.note[part], "", "note"
         if self.clock < self.message_until:
             return self.message
+        if self.focus:
+            return self.focus_page()
         info = self.info
         pages = [battery.describe(info, self.settings.get("limit"))]
         if info["health"]:

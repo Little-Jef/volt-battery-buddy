@@ -107,6 +107,8 @@ def main():
     trick.add_argument("name", nargs="?")
     outfit = commands.add_parser("outfit", help="change clothes, or list what he has")
     outfit.add_argument("name", nargs="?")
+    focus = commands.add_parser("focus", help="time some work and then a break, or: focus stop")
+    focus.add_argument("name", nargs="?", metavar="MINUTES")
     commands.add_parser("hide", help="hide in the corner")
     commands.add_parser("show", help="come back out")
     commands.add_parser("status", help="how the battery and Volt are doing")

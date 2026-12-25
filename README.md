@@ -123,6 +123,12 @@ sh ~/.local/share/volt/install.sh remove
 
 His memories stay in `~/.local/share/battery-buddy`. Delete that folder too if you want everything gone.
 
+## Focus timer
+
+Right-click Volt and choose **Focus for 25 minutes**. He sits quietly in the corner with the minutes on his sign, and doesn't wander, dance or follow your windows. When the time is up he celebrates and starts a 5-minute break. Keep working through it, and he'll grumble at you.
+
+For a different length, use `volt focus 50` in a terminal. The break is a fifth of that, up to 15 minutes.
+
 ## Talk to him from the terminal
 
 While Volt is running, the `volt` command lets you, or any script, talk to him:
@@ -131,6 +137,8 @@ While Volt is running, the `volt` command lets you, or any script, talk to him:
 make; volt say "Build finished"   # put a message on his sign
 volt trick flip                   # flip, whirl, toss or loop, or leave it out for a surprise
 volt outfit santa                 # santa, hacker, none or auto
+volt focus 50                     # time 50 minutes of work, or 25 without a number
+volt focus stop                   # stop the timer early
 volt hide                         # tuck him into the corner
 volt show                         # bring him back
 volt status                       # how the battery and Volt are doing
