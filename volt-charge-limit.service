@@ -1,0 +1,18 @@
+[Unit]
+Description=Set the battery charge limit again after starting up or waking
+Documentation=file:/usr/local/lib/volt/battery_limit.py
+ConditionPathExists=/etc/volt-charge-limit
+After=systemd-modules-load.service suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/volt/battery_limit.py restore
+TimeoutStartSec=30
+ProtectHome=yes
+ProtectSystem=strict
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

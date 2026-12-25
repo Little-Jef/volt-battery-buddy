@@ -674,6 +674,40 @@ class VoltTest(unittest.TestCase):
         self.assertEqual(battery.time_left(info | {"percent": 80}, "80"), ("to 80%", None))
         self.assertEqual(battery.time_left(info | {"plugged": False}, "80"), ("left", 1.0))
 
+    def test_warns_when_charging_passes_the_limit(self):
+        self.volt.settings["limit"] = "80"
+        self.battery.update(plugged=True, status="Charging", percent=81)
+        self.run_for(12)
+        self.assertNotIn("Past", self.volt.message[0])  # a percent over is just rounding
+        self.battery.update(percent=82)
+        self.run_for(6)
+        self.assertEqual(self.volt.message[0], "Past 80%!")
+        self.volt.panel.refresh(self.volt.info)
+        self.assertIn("isn't working", self.volt.panel.note.text())
+        self.volt.message_until = 0
+        self.run_for(30)
+        self.assertLess(self.volt.message_until, self.volt.clock)  # doesn't nag
+        self.battery.update(status="Not charging")
+        self.run_for(6)
+        self.volt.panel.refresh(self.volt.info)
+        self.assertNotIn("isn't working", self.volt.panel.note.text())
+        info = {"plugged": True, "status": "Charging", "percent": 95}
+        self.assertFalse(battery.past_limit(info, "100") or battery.past_limit(info, "auto"))
+
+    def test_running_down_to_the_limit_while_plugged_in(self):
+        info = {"plugged": True, "status": "Discharging", "percent": 88, "hours": None}
+        self.assertEqual(battery.describe(info, "80"), "Easing to 80%")
+        self.assertIn("down to your 80% limit", battery.story(info, "80"))
+        self.assertEqual(battery.describe(info | {"percent": 80}, "80"), "Plugged in")
+        self.assertEqual(battery.describe(info | {"plugged": False}, "80"), "On battery")
+        self.assertFalse(battery.past_limit(info, "80"))
+        self.volt.settings["limit"] = "80"
+        self.battery.update(plugged=True, status="Charging", percent=80)
+        self.run_for(10)
+        self.battery.update(status="Discharging")
+        self.run_for(8)
+        self.assertEqual(self.volt.message[0], "So full!")
+
     def test_battery_story(self):
         now = 1_800_000_000
         points = [(now - 9000, 70, 1), (now - 7000, 80, 1), (now - 3600, 80, 2),

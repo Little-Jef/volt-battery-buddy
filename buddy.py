@@ -143,6 +143,7 @@ class Buddy(QWidget):
         self.stroke_at = None
         self.last_ride = None
         self.warned_low = False
+        self.next_limit_warning = 0.0
         self.next_puff = self.next_log = 0.0
         self.cursor_distance = 1e9
         self.was_still = False
@@ -327,13 +328,19 @@ class Buddy(QWidget):
                 self.say("Unplugged!")
                 self.do("unplugged", 1.6)
                 self.rig.kick(squash=2, swing=120)
-        full = self.info["status"] in ("Not charging", "Full") and self.info["plugged"]
+        full = self.info["status"] != "Charging" and self.info["plugged"]
         if full and old["status"] == "Charging":
             self.react("belly")
         low = self.info["percent"] <= 20 and not self.info["plugged"]
         if low and not self.warned_low:
             self.say("Feed me!", 10)
         self.warned_low = low
+        limit = self.settings.get("limit")
+        if battery.past_limit(self.info, limit) and self.clock >= self.next_limit_warning:
+            self.next_limit_warning = self.clock + 900
+            self.say(f"Past {limit}%!", 12, "Limit not working")
+            if self.state in ("stand", "walk"):
+                self.rig.kick(squash=3, ear_l=-400, ear_r=400)
         self.feel_heat()
         if self.clock >= self.next_log:
             self.next_log = self.clock + 600
@@ -1270,7 +1277,8 @@ class Buddy(QWidget):
         elif self.state == "wait":
             mood = self.pose_wait(aim)
         elif self.state == "tucked":
-            low_now = low and self.clock < self.message_until
+            alarmed = low or battery.past_limit(info, self.settings.get("limit"))
+            low_now = alarmed and self.clock < self.message_until
             near = abs(cursor.x()) < 70 * self.scale and -110 * self.scale < cursor.y() < 40 * self.scale
             if near or low_now:
                 self.peeking = self.clock
@@ -1459,8 +1467,7 @@ class Buddy(QWidget):
         if self.clock < self.message_until:
             return self.message
         info = self.info
-        pages = [{"Discharging": "On battery", "Not charging": "Plugged in"}.get(
-            info["status"], info["status"]), f"Health {info['health']}%"]
+        pages = [battery.describe(info, self.settings.get("limit")), f"Health {info['health']}%"]
         tail, hours = battery.time_left(info, self.settings.get("limit"))
         if hours is not None:
             pages.append(f"{battery.format_hours(hours)} {tail}")

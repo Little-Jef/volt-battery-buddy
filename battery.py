@@ -25,16 +25,17 @@ def read():
     now = _number("energy_now") / 1e6
     watts = abs(_number("power_now")) / 1e6
     status = (BAT / "status").read_text().strip()
+    plugged = CHARGER.read_text().strip() == "1"
     hours = None
     if watts > 0.5:
-        if status == "Discharging":
+        if status == "Discharging" and not plugged:
             hours = now / watts
         elif status == "Charging":
             hours = max(full - now, 0) / watts
     return {
         "percent": _number("capacity"),
         "status": status,
-        "plugged": CHARGER.read_text().strip() == "1",
+        "plugged": plugged,
         "health": round(100 * full / (_number("energy_full_design") / 1e6)),
         "watts": watts,
         "hours": hours,
@@ -50,6 +51,22 @@ def time_left(info, limit):
     if info["hours"] is None or info["percent"] >= goal:
         return name, None
     return name, info["hours"] * (goal - info["percent"]) / max(100 - info["percent"], 1)
+
+
+def describe(info, limit):
+    """What the battery is doing, in a couple of words."""
+    if info["plugged"] and info["status"] == "Discharging":
+        # Above the limit, the laptop runs on battery until it's back down.
+        above = limit in ("70", "80") and info["percent"] > int(limit)
+        return f"Easing to {limit}%" if above else "Plugged in"
+    return {"Discharging": "On battery", "Not charging": "Plugged in"}.get(
+        info["status"], info["status"])
+
+
+def past_limit(info, limit):
+    """Still charging above the limit, so the laptop isn't following it."""
+    return (limit in ("70", "80") and info["plugged"] and info["status"] == "Charging"
+            and info["percent"] >= int(limit) + 2)
 
 
 def format_hours(hours):
@@ -110,9 +127,13 @@ def tell_story(points, plugged, now):
     return text
 
 
-def story(plugged):
+def story(info, limit):
+    if info["plugged"] and info["status"] != "Charging":
+        if describe(info, limit).startswith("Easing"):
+            return f"Plugged in, but using the battery until it's down to your {limit}% limit."
+        return "Plugged in and not charging."
     try:
-        return tell_story(_history(86400), plugged, time.time())
+        return tell_story(_history(86400), info["plugged"], time.time())
     except (OSError, subprocess.SubprocessError):
         return ""
 

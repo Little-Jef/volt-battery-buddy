@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Set the battery charge limit on a Dynabook Portege X40-K.
 
-Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto
+Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto | restore
 
 Uses the laptop firmware's own BatteryChargeMode setting (0x0184) through the
 acpi_call kernel module, which is loaded only while this script runs.
+
+The firmware forgets the limit when the laptop restarts. If the startup service is
+installed (install_service.sh), it runs "restore" to set your last choice again.
 """
 import os
 import re
@@ -22,6 +25,7 @@ ERRORS = {0x80: "not supported", 0x83: "invalid value", 0x84: "write protected"}
 
 CALL = Path("/proc/acpi/call")
 BATTERY = Path("/sys/class/power_supply/BAT1")
+SAVED = Path("/etc/volt-charge-limit")  # exists only when the startup service is installed
 
 
 def split_reply(reply):
@@ -58,9 +62,19 @@ def read_mode():
     return firmware(READ) & 0xFF
 
 
+def saved_choice():
+    try:
+        choice = SAVED.read_text().strip()
+    except OSError:
+        sys.exit("No saved limit to restore.")
+    if choice not in MODES:
+        sys.exit(f"{SAVED} should hold 100, 80, 70 or auto.")
+    return choice
+
+
 def main():
     command = sys.argv[1].lower().rstrip("%") if len(sys.argv) == 2 else ""
-    if command != "status" and command not in MODES:
+    if command not in ("status", "restore") and command not in MODES:
         sys.exit(__doc__)
     if os.geteuid() != 0:
         sys.exit(f"This needs admin rights. Run: sudo python3 {sys.argv[0]} {command}")
@@ -68,14 +82,23 @@ def main():
     if model != SUPPORTED_MODEL:
         sys.exit(f"Made for the {SUPPORTED_MODEL}, but this is a {model}. Stopping.")
 
+    restoring = command == "restore"
+    if restoring:
+        command = saved_choice()
+
     was_loaded = CALL.exists()
     if not was_loaded:
         subprocess.run(["/usr/sbin/modprobe", "acpi_call"], check=True)
     try:
+        if restoring:
+            before = read_mode()
+            print("Before:      ", NAMES.get(before, f"unknown ({before})"))
         if command != "status":
             firmware(WRITE, MODES[command])
             if read_mode() != MODES[command]:
                 sys.exit("The setting did not change.")
+            if SAVED.exists() and not restoring:
+                SAVED.write_text(command + "\n")
         mode = read_mode()
     finally:
         if not was_loaded:

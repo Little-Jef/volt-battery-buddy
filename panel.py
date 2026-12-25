@@ -12,8 +12,9 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QHBoxLayout,
 import battery
 from system import System
 
-HELPER = Path(__file__).resolve().parent / "battery_limit.py"
-LAUNCHER = HELPER.with_name("start.sh")
+HERE = Path(__file__).resolve().parent
+INSTALLED = Path("/usr/local/lib/volt/battery_limit.py")  # the startup service's own copy
+LAUNCHER = HERE / "start.sh"
 AUTOSTART = Path.home() / ".config/autostart/battery-buddy.desktop"
 MARGIN = 24  # room around the panel for the pop to overshoot into
 LIMITS = [("100", "100%"), ("80", "80%"), ("70", "70%"), ("auto", "Auto")]
@@ -354,6 +355,7 @@ class Panel(QWidget):
         self.settings = settings
         self.job = None
         self.info = None
+        self.past = False                # charging beyond the limit
         self.thermometer = lambda: None  # Volt lends his
         self.about = lambda: ()          # how he feels, and what he remembers
         self.origin = lambda: None       # where the panel unfolds from
@@ -613,6 +615,9 @@ class Panel(QWidget):
     def show_mode(self, message=None):
         self.limits.select(self.settings.get("limit"))
         checked = self.settings.get("limit_checked")
+        if self.past and not message:
+            message = (f"Still charging above {self.settings.get('limit')}%, so the limit isn't "
+                       "working. Press it again to set it.")
         self.note.setText(message or (f"Last confirmed {checked}." if checked else
                                       "Press Check now to read the current limit."))
 
@@ -625,7 +630,9 @@ class Panel(QWidget):
         self.job = QProcess(self)
         self.job.finished.connect(self.helper_done)
         self.job.errorOccurred.connect(self.helper_failed)
-        self.job.start("pkexec", ["/usr/bin/python3", "-I", str(HELPER), command])
+        self.job.start("pkexec", ["/usr/bin/python3", "-I",
+                                  str(INSTALLED if INSTALLED.exists() else HERE / "battery_limit.py"),
+                                  command])
 
     def set_busy(self, busy):
         for button in [*self.mode_buttons.values(), self.check]:
@@ -660,15 +667,21 @@ class Panel(QWidget):
 
     # --- fresh numbers --------------------------------------------------
     def refresh(self, info):
-        changed = self.info is None or self.info["plugged"] != info["plugged"]
+        changed = (self.info is None or (self.info["plugged"], self.info["status"])
+                   != (info["plugged"], info["status"]))
         self.info = info
+        past = battery.past_limit(info, self.settings.get("limit"))
+        if past != self.past:
+            self.past = past
+            if not self.job:
+                self.show_mode()
         goal, hours = battery.time_left(info, self.settings.get("limit"))
         self.names["hours"].setText(f"Time {goal}")
         if self.picture is None:  # not while it's still unfolding
             for key, number in self.values.items():
                 number.show_value(hours if key == "hours" else info[key])
         if changed and self.range is not None:
-            self.story.setText(battery.story(info["plugged"]))
+            self.story.setText(battery.story(info, self.settings.get("limit")))
 
     def rewind_computer(self):
         for gauge in self.gauges.values():
@@ -708,7 +721,7 @@ class Panel(QWidget):
         self.chart.show_data(segments, now - seconds, now, limit,
                              empty="" if segments else "No history yet")
         if self.info:
-            self.story.setText(battery.story(self.info["plugged"]))
+            self.story.setText(battery.story(self.info, self.settings.get("limit")))
 
     def set_autostart(self, on):
         self.settings["autostart"] = on
