@@ -12,6 +12,7 @@ NETWORK = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
            "org.freedesktop.NetworkManager")
 DISKS = ("org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
          "org.freedesktop.DBus.ObjectManager")
+SCREENSAVERS = ("org.xfce.ScreenSaver", "org.cinnamon.ScreenSaver")
 CONNECTED = 60  # NetworkManager: 60 and 70 mean there's a working network
 
 
@@ -75,7 +76,8 @@ class Senses(QObject):
                          "org.freedesktop.DBus.Properties", "PropertiesChanged",
                          self.power_message)
         self.session = QDBusConnection.sessionBus()
-        self.session.connect("", "", "org.xfce.ScreenSaver", "ActiveChanged", self.lock_message)
+        for screensaver in SCREENSAVERS:
+            self.session.connect("", "", screensaver, "ActiveChanged", self.lock_message)
         self.bus.connect(*DISKS, "InterfacesAdded", self.disk_added_message)
         self.bus.connect(*DISKS, "InterfacesRemoved", self.disk_removed_message)
 
