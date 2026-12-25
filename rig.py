@@ -9,8 +9,10 @@ import random
 from functools import lru_cache
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen,
-                         QPixmap, QPolygonF, QRadialGradient)
+from PyQt6.QtGui import (QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
+                         QPen, QPixmap, QPolygonF, QRadialGradient)
+
+import outfits
 
 # name: (starting value, stiffness, damping). Lower damping wobbles for longer.
 SPRINGS = {
@@ -55,6 +57,8 @@ MOODS = {
     "yawn":      (0.12, 1.00, -6, -4, 0.0, 1.2, 0.20, 0),
     "asleep":    (0.00, 1.00, 0, 1, 0.4, 0.0, 0.35, 0),
     "drowsy":    (0.50, 1.00, -5, 0, 0.2, 0.0, 0.25, 0),
+    "cheerful":  (1.00, 1.12, -3, -1, 1.0, 0.0, 0.50, 0),
+    "grumpy":    (0.72, 0.90, 17, 3, -0.7, 0.0, 0.05, 0),
     "dizzy":     (1.15, 1.00, -10, -2, -0.4, 0.4, 0.10, 0),
 }
 FACE = ("open", "pupil", "brow", "brow_y", "curve", "gape", "blush", "joy")
@@ -132,6 +136,8 @@ class Rig:
         self.pictures_of = None
         self.wings = {}       # wing pictures by pose, since the same poses come round again
         self.sign, self.sign_of = None, None
+        self.outfit = None    # see outfits.py
+        self.hacking = False
         self.scale = 1.0      # how big he's drawn, so saved pictures are sharp enough
 
     # --- controls -------------------------------------------------------
@@ -151,6 +157,10 @@ class Rig:
         self.kick(swing=-dvx * 0.55, ear_l=-dvx * 0.5 - dvy * 0.25, ear_r=-dvx * 0.5 + dvy * 0.25,
                   tilt=-dvx * 0.12, squash=dvy * 0.0012)
 
+    def wear(self, outfit):
+        self.outfit = outfit
+        self.pictures_of = self.sign_of = None
+
     def resize(self, scale):
         self.scale = scale
         self.pictures_of = None
@@ -159,9 +169,12 @@ class Rig:
     def show(self, big, small, percent, icon=""):
         """Change the sign. New words flip into view; the bar just updates."""
         if (big, small) != self.next_page[:2]:
-            if self.flip >= 1:
+            typing = icon == "code" == self.page[3]  # letters appear one by one
+            if self.flip >= 1 and not typing:
                 self.flip = 0.0
             self.next_page = (big, small, percent, icon)
+            if typing:
+                self.page = self.next_page
         else:
             self.next_page = (big, small, percent, icon)
             if self.flip >= 0.5:
@@ -190,6 +203,9 @@ class Rig:
             vx, vy = -x / life * 0.8, (-60 - y) / life * 0.8
         elif kind == "crumb":
             vx, vy, life = r(-70, 70), r(-60, 10), r(0.35, 0.6)
+        elif kind == "snow":
+            x, y = x + r(-75, 75), y + r(-30, 10)
+            vx, vy, life = r(-14, 14), r(26, 48), r(1.4, 2.2)
         else:  # sweat
             vx, vy, life = r(-12, 12), r(20, 40), 0.7
         return {"kind": kind, "x": x, "y": y, "vx": vx, "vy": vy, "life": life, "age": 0.0,
@@ -239,7 +255,7 @@ class Rig:
     def busy(self):
         """Whether anything is moving enough to need smooth drawing."""
         if self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0 \
-                or self.stride is not None or self.surge > 0:
+                or self.stride is not None or self.surge > 0 or self.hacking:
             return True
         if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
             return True
@@ -269,7 +285,7 @@ class Rig:
 
     def paint_still(self, p, v, breath):
         """Standing still, he only breathes, so stretch a saved picture instead of redrawing."""
-        looks = (self.page, self.asleep, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
+        looks = (self.page, self.outfit, self.asleep, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
                  *(round(x, 1 if still > 1 else 2) for x, still in zip(v.values(), STILL.values())))
         if looks != self.pictures_of:
             self.pictures_of, self.pictures = looks, []
@@ -332,9 +348,10 @@ class Rig:
             bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
             arm.quadTo(bend, hand)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(round_pen(DEEP, 10))
+            edge, sleeve = outfits.SLEEVES.get(self.outfit, (DEEP, "#a67bee"))
+            p.setPen(round_pen(edge, 10))
             p.drawPath(arm)
-            p.setPen(round_pen("#a67bee", 7))
+            p.setPen(round_pen(sleeve, 7))
             p.drawPath(arm)
         if part != "sign":
             self.paint_head(p, v, breath)
@@ -472,6 +489,9 @@ class Rig:
             p.restore()
 
     def paint_body(self, p, v):
+        if self.outfit in outfits.HOODED:
+            outfits.draw_clothes(p, self.outfit, v)
+            return
         coat = QLinearGradient(0, -62, 0, -4)
         coat.setColorAt(0, PURPLE)
         coat.setColorAt(1, DEEP)
@@ -519,7 +539,10 @@ class Rig:
         tuft.quadTo(QPointF(1, -37), QPointF(2, -33))
         tuft.quadTo(QPointF(5, -37), QPointF(9, -37))
         tuft.quadTo(QPointF(6, -32), QPointF(7, -27))
-        p.drawPath(tuft)
+        if self.outfit is None:
+            p.drawPath(tuft)
+        outfits.draw_hood(p, self.outfit, v)
+        p.save()
 
         p.translate(v["turn"] * 8, 0)  # sliding the face around makes the head look round
         p.setBrush(faded(PINK, v["blush"] * 0.55))
@@ -533,6 +556,8 @@ class Rig:
         p.setPen(NO_PEN)
         p.drawEllipse(QPointF(0, 6), 2.6, 1.8)
         self.paint_mouth(p, v)
+        p.restore()
+        outfits.draw_headwear(p, self.outfit, v, self.clock, self.hacking)
         p.restore()
 
     def paint_eye(self, p, v, side, amount):
@@ -572,7 +597,7 @@ class Rig:
             p.drawEllipse(spot + QPointF(2, 2.2) * size, 1 * size, 1 * size)
             p.restore()
         p.translate(0, -15 + v["brow_y"])
-        p.rotate(side * v["brow"])
+        p.rotate(-side * v["brow"])  # above 0 is a frown, below 0 is worried
         p.setPen(round_pen(WING_DARK, 2.6))
         p.drawLine(QPointF(-5, 0), QPointF(5, 0))
         p.restore()
@@ -640,43 +665,45 @@ class Rig:
         p.restore()
 
     def draw_sign(self, p):
-        p.setPen(QPen(QColor("#6272a4"), 2))
-        p.setBrush(QColor("#282a36"))
+        terminal = self.outfit == "hacker"
+        p.setPen(QPen(GREEN if terminal else QColor("#6272a4"), 2))
+        p.setBrush(QColor("#0b120d" if terminal else "#282a36"))
         p.drawRoundedRect(QRectF(-62, -28, 124, 56), 9, 9)
+        outfits.decorate_sign(p, self.outfit)
         big, small, percent, icon = self.page
         font = p.font()
-        font.setBold(True)
-        if icon:
+        if terminal:
+            outfits.terminal_font(font)
+        ink, soft = (GREEN, QColor("#c6f7d0")) if terminal else (WHITE, WHITE)
+        middle, center = Qt.AlignmentFlag.AlignVCenter, Qt.AlignmentFlag.AlignCenter
+
+        def write(text, box, size, color, align=center, bold=True):
+            font.setBold(bold)
+            font.setPixelSize(size)
+            while size > 9 and QFontMetricsF(font).horizontalAdvance(text) > box.width():
+                size -= 1
+                font.setPixelSize(size)
+            p.setFont(font)
+            p.setPen(color)
+            p.drawText(box, align, text)
+
+        if icon == "code":
+            write("$ " + big + ("" if small else "_"), QRectF(-54, -22, 110, 20), 12, ink, middle)
+            write(small, QRectF(-54, 0, 110, 20), 12, soft, middle, bold=False)
+        elif icon:
             self.paint_icon(p, icon)
-            p.setPen(WHITE)
-            font.setPixelSize(15)
-            p.setFont(font)
-            width = 82
-            p.drawText(QRectF(-24, -26, width, 30), Qt.AlignmentFlag.AlignVCenter,
-                       p.fontMetrics().elidedText(big, Qt.TextElideMode.ElideRight, width))
-            font.setPixelSize(12)
-            font.setBold(False)
-            p.setFont(font)
-            p.drawText(QRectF(-24, 2, width, 18), Qt.AlignmentFlag.AlignVCenter, small)
-            return
-        p.setPen(WHITE)
-        if not small:
-            font.setPixelSize(16)
-            p.setFont(font)
-            p.drawText(QRectF(-60, -28, 120, 56), Qt.AlignmentFlag.AlignCenter, big)
-            return
-        font.setPixelSize(21)
-        p.setFont(font)
-        p.drawText(QRectF(-60, -26, 120, 26), Qt.AlignmentFlag.AlignCenter, big)
-        font.setPixelSize(12)
-        font.setBold(False)
-        p.setFont(font)
-        p.drawText(QRectF(-60, -2, 120, 16), Qt.AlignmentFlag.AlignCenter, small)
-        p.setPen(NO_PEN)
-        p.setBrush(QColor("#44475a"))
-        p.drawRoundedRect(QRectF(-50, 18, 100, 5), 2.5, 2.5)
-        p.setBrush(GREEN if percent > 40 else ORANGE if percent > 20 else RED)
-        p.drawRoundedRect(QRectF(-50, 18, max(percent, 5), 5), 2.5, 2.5)
+            write(big, QRectF(-24, -26, 82, 30), 15, ink, middle)
+            write(small, QRectF(-24, 2, 82, 18), 12, soft, middle, bold=False)
+        elif not small:
+            write(big, QRectF(-58, -28, 116, 56), 16, ink)
+        else:
+            write(big, QRectF(-58, -26, 116, 26), 21, ink)
+            write(small, QRectF(-58, -2, 116, 16), 12, soft, bold=False)
+            p.setPen(NO_PEN)
+            p.setBrush(QColor("#1d3324" if terminal else "#44475a"))
+            p.drawRoundedRect(QRectF(-50, 18, 100, 5), 2.5, 2.5)
+            p.setBrush(GREEN if percent > 40 else ORANGE if percent > 20 else RED)
+            p.drawRoundedRect(QRectF(-50, 18, max(percent, 5), 5), 2.5, 2.5)
 
     @staticmethod
     def paint_icon(p, icon):
@@ -737,6 +764,9 @@ class Rig:
             elif q["kind"] == "crumb":
                 p.setBrush(faded(YELLOW, fade))
                 p.drawEllipse(at, 2.6 * size, 2.6 * size)
+            elif q["kind"] == "snow":
+                p.setBrush(faded(WHITE, min(fade * 2, 0.9)))
+                p.drawEllipse(at + QPointF(4 * math.sin(q["age"] * 3 + q["x"]), 0), 2.3 * size, 2.3 * size)
             elif q["kind"] == "heart":
                 s = 7 * size * min(t * 6, 1)
                 at += QPointF(math.sin(q["age"] * 4) * 4, 0)

@@ -8,6 +8,7 @@ import random
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,7 +23,8 @@ import battery  # noqa: E402
 import buddy  # noqa: E402
 import panel  # noqa: E402
 from desktop import Window  # noqa: E402
-from rig import SPRINGS, Rig  # noqa: E402
+from mind import Mind  # noqa: E402
+from rig import MOODS, SPRINGS, Rig  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 BATTERY = {"percent": 60, "status": "Discharging", "plugged": False, "health": 86,
@@ -80,6 +82,8 @@ class VoltTest(unittest.TestCase):
         buddy.Desktop, buddy.Senses = PretendDesktop, PretendSenses
         buddy.Buddy.hour = staticmethod(lambda: self.hour)
         self.hour = 14
+        buddy.Buddy.today = staticmethod(lambda: self.date)
+        self.date = date(2026, 6, 10)
         self.volt = buddy.Buddy()
         self.volt.timer.stop()
         self.volt.show()
@@ -238,6 +242,106 @@ class VoltTest(unittest.TestCase):
         self.run_for(1)
         self.volt.senses.online_changed.emit(True)
         self.assertFalse({"No signal", "Online!"} & self.signs_during(8))
+
+    def test_dresses_for_holidays(self):
+        for day, outfit in ((date(2026, 12, 25), "santa"), (date(2026, 12, 27), None),
+                            (date(2026, 12, 31), "party"), (date(2027, 1, 1), "party"),
+                            (date(2026, 10, 31), "witch"), (date(2026, 6, 1), None)):
+            self.date = day
+            self.run_for(3)
+            self.assertEqual(self.volt.rig.outfit, outfit, day)
+        self.volt.panel.set_option("outfit", "hacker")
+        self.date = date(2026, 12, 25)
+        self.run_for(3)
+        self.assertEqual(self.volt.rig.outfit, "hacker")  # your choice beats the calendar
+        self.volt.panel.set_option("outfit", "none")
+        self.assertIsNone(self.volt.rig.outfit)
+
+    def test_hacker_types_on_his_sign(self):
+        self.run_for(3)
+        self.volt.show_menu()
+        self.pick("Change outfit")
+        self.assertEqual(self.volt.settings["outfit"], "santa")
+        self.run_for(3)
+        self.volt.next_outfit()
+        self.assertTrue(self.volt.panel.choices["outfit"].buttons["hacker"].isChecked())
+        self.run_for(4)
+        self.assertIn("hack", self.volt.ideas())
+        self.volt.hack = ("whoami", "volt")
+        self.volt.do("hack", buddy.FIDGETS["hack"])
+        seen = []
+        self.run_for(5, each=lambda _t: seen.append(self.volt.rig.page))
+        self.assertIn(("who", "", 60, "code"), seen)
+        self.assertIn(("whoami", "volt", 60, "code"), seen)
+        self.run_for(2)
+        self.assertFalse(self.volt.rig.hacking)
+        self.assertNotEqual(self.volt.rig.page[3], "code")
+
+    def test_mood_follows_how_you_treat_him(self):
+        self.run_for(3)
+        self.assertEqual(self.volt.feeling, "content")
+        for _ in range(4):
+            self.volt.feel_event("pet")
+        self.assertEqual(self.volt.feeling, "cheerful")
+        self.assertEqual([self.volt.feel_event("throw") for _ in range(8)],
+                         ["throw"] * 3 + ["rough"] * 5)
+        self.assertEqual(self.volt.feeling, "grumpy")
+        self.assertIn("huff", self.volt.ideas())
+        while self.volt.feeling == "grumpy":
+            self.volt.feel_event("pet")
+        self.assertEqual(self.volt.message[0], "Okay, friends!")
+
+    def test_feelings_fade_but_friendship_lasts(self):
+        folder = Path(tempfile.mkdtemp())
+        m = Mind(folder / "mind.json")
+        m.pass_time(1000)
+        for i in range(12):
+            m.feel("rough", 1000 + i)
+        for i in range(60):
+            m.feel("pet", 1100 + i)
+        bond, joy = m.memory["bond"], m.memory["joy"]
+        m.save()
+        again = Mind(folder / "mind.json")
+        self.assertEqual(again.memory, m.memory)
+        again.pass_time(1000 + 24 * 3600)
+        self.assertEqual(again.memory["bond"], bond)
+        self.assertLess(again.memory["joy"], joy)
+        self.assertEqual(again.friendship(), "Good friends")
+        (folder / "mind.json").write_text('{"joy": "broken", "bond": 0.4}')
+        damaged = Mind(folder / "mind.json").memory
+        self.assertEqual((damaged["joy"], damaged["bond"]), (0.6, 0.4))
+        (folder / "mind.json").write_text("not json")
+        self.assertEqual(Mind(folder / "mind.json").memory["pets"], 0)
+
+    def test_gets_sleepy_towards_bedtime(self):
+        m = self.volt.mind
+        self.assertEqual([m.mood(h, 23) for h in (9, 15, 22)], ["content", "content", "sleepy"])
+        self.assertEqual(m.mood(20, 21), "sleepy")
+        self.assertNotEqual(m.mood(20, None), "sleepy")
+
+    def test_greets_once_a_day(self):
+        self.run_for(8)
+        self.assertEqual(self.volt.mind.memory["days"], 1)
+        self.date, self.hour = date(2026, 6, 11), 9
+        self.run_for(1)
+        self.assertEqual(self.volt.message[0], "Good morning!")
+        self.run_for(20)
+        self.assertEqual(self.volt.mind.memory["days"], 2)
+        self.date = date(2026, 12, 25)
+        self.run_for(4)  # he puts his hat on first
+        self.assertEqual(self.volt.message[0], "Merry Christmas!")
+        self.assertIn("day 199", self.volt.panel.about()[0])
+
+    def test_every_outfit_draws_in_every_mood(self):
+        for outfit in (None, "santa", "hacker", "party", "witch"):
+            self.volt.rig.wear(outfit)
+            for mood in MOODS:
+                self.volt.rig.mood(mood)
+                self.volt.rig.hacking = mood == "focused"
+                painter = QPainter(self.canvas)
+                self.volt.rig.step(0.3)
+                self.volt.rig.paint(painter)
+                painter.end()
 
     def pick(self, name):
         menu = self.volt.menu

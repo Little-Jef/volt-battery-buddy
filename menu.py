@@ -78,6 +78,10 @@ def draw_icon(p, name, color):
         line((0, -7 if way > 0 else 3), (0, 3 if way > 0 else -7))
         line((-4, -way), (0, 3 if way > 0 else -7), (4, -way)) if way > 0 else \
             line((-4, -3), (0, -7), (4, -3))
+    elif name == "outfit":  # a T-shirt
+        line((-3, -7), (-8, -4), (-6, 0), (-4, -1), (-4, 7), (4, 7), (4, -1), (6, 0), (8, -4), (3, -7))
+        path.moveTo(-3, -7)
+        path.quadTo(QPointF(0, -3), QPointF(3, -7))
     elif name == "quit":
         line((0, -8), (0, -1))
         path.arcMoveTo(QRectF(-7, -6, 14, 14), 50)

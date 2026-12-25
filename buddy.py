@@ -16,15 +16,17 @@ import signal
 import sys
 import time
 from collections import deque, namedtuple
-from datetime import datetime
+from datetime import date, datetime
 
 from PyQt6.QtCore import QLockFile, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
+import outfits
 from desktop import Desktop
 from menu import Item, Menu
+from mind import Mind
 from panel import Panel
 from prop import Bug, Stick
 from rig import ANCHOR as FEET
@@ -48,7 +50,15 @@ PET_DISTANCE = 170         # how much stroking counts as petting
 
 # Things he does now and then while standing around, and how long they take.
 FIDGETS = {"look_left": 1.7, "look_right": 1.7, "ear_flick": 0.5, "stretch": 2.0,
-           "hop": 0.6, "read_sign": 1.8, "ruffle": 0.9}
+           "hop": 0.6, "read_sign": 1.8, "ruffle": 0.9, "hack": 4.6, "festive": 1.8, "huff": 2.2}
+# Which fidgets are likelier in each mood. The last three only happen when they make sense.
+FAVOURITES = {"sleepy": ("stretch",) * 6, "cheerful": ("hop", "hop", "ruffle", "ruffle"),
+              "grumpy": ("huff",) * 5, "content": ()}
+FESTIVE = {"santa": ("Ho ho ho!", "snow"), "party": ("Woohoo!", "spark"), "witch": ("Boo!", "spark")}
+HACKS = (("whoami", "volt"), ("sudo nap", "zzz... granted"), ("ping bugs", "3 tasty replies"),
+         ("ls ~/snacks", "bugs/ more_bugs/"), ("cat fish.txt", "I'm a bat"),
+         ("./volt --cute", "100% complete"), ("ssh the-moon", "connected"),
+         ("nmap my-belly", "open for food"))
 
 # window is None for the bottom of the screen; origin is the window's own left edge
 Perch = namedtuple("Perch", "window left right y origin")
@@ -97,6 +107,13 @@ class Buddy(QWidget):
         self.chase_until, self.chase_side, self.caught = 0.0, 1, None
         self.look_at = None        # a spot on the screen that caught his eye
         self.last_ping = -99.0
+        self.mind = Mind(battery.DATA / "mind.json")
+        self.mind.pass_time(time.time())
+        fed = self.settings.get("bugs_eaten", 0)  # he was counting these before he had a memory
+        self.mind.memory["treats"] = max(self.mind.memory["treats"], fed)
+        self.feeling = "content"
+        self.hack = HACKS[0]
+        self.rig.wear(self.outfit_now())
         self.menu = None
         self.hovering = self.relaunch = False  # while the menu is open: in the air, off his perch
         self.peeking = False       # hidden, but holding up his sign
@@ -152,8 +169,11 @@ class Buddy(QWidget):
         self.panel.origin = lambda: self.above(149)
         self.panel.quit_clicked.connect(self.leave)
 
+        self.panel.about = lambda: self.mind.about(self.hour(), self.settings.get("bedtime", BEDTIME),
+                                                    self.today())
         self.say("Hi! I'm Volt")
         self.do("wake", 1.2)
+        self.greet()
         self.last_tick = time.monotonic()
         self.timer = QTimer(self, timeout=self.tick)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -318,6 +338,9 @@ class Buddy(QWidget):
         if self.clock >= self.next_log:
             self.next_log = self.clock + 600
             battery.log_health(self.info["health"])
+            self.mind.pass_time(time.time())
+            self.mind.changed = True
+            self.mind.save()
         if self.panel.opened:
             self.panel.refresh(self.info)
 
@@ -337,6 +360,71 @@ class Buddy(QWidget):
         _when, details = self.queue.pop(name)
         getattr(self, "react_" + name)(details)
         return True
+
+    # --- feelings and clothes -------------------------------------------
+    def feel_event(self, name):
+        """Something nice or not so nice happened. Returns what he made of it."""
+        now = time.time()
+        self.mind.pass_time(now)
+        was = self.feeling
+        name = self.mind.feel(name, now)
+        self.update_feeling()
+        if was == "grumpy" and self.feeling != "grumpy":
+            self.say("Okay, friends!", 3)
+            self.rig.burst("heart", 4, y=-88)
+        self.mind.save()
+        return name
+
+    def update_feeling(self):
+        self.feeling = self.mind.mood(self.hour(), self.settings.get("bedtime", BEDTIME))
+
+    def greet(self):
+        """Say hello the first time he sees you each day."""
+        away = self.mind.meet(self.today(), time.time())
+        if away == 0:
+            return
+        self.mind.save()
+        self.update_feeling()
+        hello = outfits.greeting(self.today())
+        if hello:
+            self.say(hello, 6)
+        elif away is not None:
+            hour = self.hour()
+            self.say("I missed you!" if away > 2 else "Good morning!" if hour < 12
+                     else "Good afternoon!" if hour < 18 else "Good evening!", 5)
+            if self.mind.memory["bond"] > 0.35:
+                self.rig.burst("heart", 5, y=-88)
+
+    @staticmethod
+    def today():
+        return date.today()
+
+    def outfit_now(self):
+        chosen = self.settings.get("outfit", "auto")
+        if chosen == "auto":
+            return outfits.for_today(self.today())
+        return None if chosen == "none" else chosen
+
+    def dress(self):
+        """Change clothes if needed, with a twirl if he's free to do one."""
+        outfit = self.outfit_now()
+        if outfit == self.rig.outfit:
+            return
+        self.rig.wear(outfit)
+        self.rig.burst("snow" if outfit == "santa" else "spark", 22,
+                       color=outfits.NEON if outfit == "hacker" else None)
+        if self.state in ("stand", "walk"):
+            self.do_trick("whirl")
+        if outfit == "hacker":
+            self.say("I'm in.", 3)
+
+    def next_outfit(self):
+        order = ["santa", "hacker", "none"]
+        worn = self.rig.outfit or "none"
+        at = order.index(worn) if worn in order else -1
+        value = order[(at + 1) % 3]
+        self.panel.choices["outfit"].select(value)
+        self.panel.set_option("outfit", value)
 
     # --- playing --------------------------------------------------------
     def attention(self):
@@ -405,6 +493,7 @@ class Buddy(QWidget):
         if self.state not in ("stand", "walk") or self.settings.get("stay"):
             return
         self.interrupt()
+        self.feel_event("play")
         self.caught = None
         self.chase_until = self.clock + seconds
         self.chase_side = 1 if self.feet.x() > self.cursor.x() else -1
@@ -469,6 +558,7 @@ class Buddy(QWidget):
         self.attention()
         self.settings["bugs_eaten"] = self.settings.get("bugs_eaten", 0) + 1
         battery.save_settings(self.settings)
+        self.feel_event("treat")
         count = self.settings["bugs_eaten"]
         self.say("Yum!", 4, f"{count} bug{'s' if count != 1 else ''} eaten")
         self.rig.kick(squash=-3)
@@ -487,6 +577,7 @@ class Buddy(QWidget):
         if self.state in ("stand", "walk"):
             self.interrupt()
             self.napping = True
+            self.mind.rest()
             self.go("sleep")
 
     @property
@@ -495,7 +586,9 @@ class Buddy(QWidget):
 
     def setting_changed(self, name):
         value = self.settings[name]
-        if name == "quiet":
+        if name == "outfit":
+            self.dress()
+        elif name == "quiet":
             self.say("Shhh..." if value else "Playtime!", 3)
         elif name == "energy":
             self.say({"calm": "Taking it easy", "playful": "Let's play!"}.get(value, "Feeling good"), 3)
@@ -544,6 +637,8 @@ class Buddy(QWidget):
                          bool(self.settings.get("quiet"))),
                     Item("Stay here", "stay", self.panel.stay.setChecked,
                          bool(self.settings.get("stay")))]
+        if not hidden and not resting:
+            things.append(Item("Change outfit", "outfit", lambda: self.when_landed(self.next_outfit)))
         rest = [Item("Battery panel", "battery", self.toggle_panel)]
         if not hidden:
             rest.append(Item("Minimize to corner", "minimize", self.minimize))
@@ -721,6 +816,11 @@ class Buddy(QWidget):
         if night and not self.night:
             self.react("bedtime")
         self.night = night
+        self.update_feeling()
+        self.dress()
+        if (self.mind.memory["seen"] != self.today().isoformat() and hour >= MORNING
+                and self.state == "stand" and self.away < 5):
+            self.greet()
 
     def wake(self):
         self.napping = False
@@ -914,9 +1014,17 @@ class Buddy(QWidget):
         elif not self.act and not busy and self.next_reaction():
             return
         elif not self.act and not busy and self.clock > self.next_act:
-            act = random.choice(list(FIDGETS) + ["stretch"] * (12 if self.night else 0))
+            act = random.choice(self.ideas())
             self.do(act, FIDGETS[act])
-            if act == "ear_flick":
+            if act == "hack":
+                self.hack = random.choice(HACKS)
+            elif act == "festive":
+                words, kind = FESTIVE[self.rig.outfit]
+                self.say(words, 2.4)
+                self.rig.burst(kind, 26, y=-120)
+            elif act == "huff":
+                self.say("Hmph!", 2.2)
+            elif act == "ear_flick":
                 self.rig.kick(**{random.choice(("ear_l", "ear_r")): random.choice((-420, 420))})
             elif act == "hop":
                 self.rig.kick(squash=-3)
@@ -930,6 +1038,18 @@ class Buddy(QWidget):
                                  self.perch.left, self.perch.right)
             self.go("walk")
             self.rig.stride = 0.0
+
+    def ideas(self):
+        """What he might do next, given his mood and what he's wearing."""
+        ideas = [act for act in FIDGETS if act not in ("hack", "festive", "huff")]
+        ideas += FAVOURITES[self.feeling]
+        if self.night:
+            ideas += ["stretch"] * 12
+        elif self.rig.outfit == "hacker":
+            ideas += ["hack"] * 5
+        elif self.rig.outfit in FESTIVE:
+            ideas += ["festive"] * 2
+        return ideas
 
     def bored(self):
         """Only chase when you're around, moving the mouse, and he isn't tired or saving power."""
@@ -1065,7 +1185,9 @@ class Buddy(QWidget):
                    ear_r=droop, swing=0, spread=0, power=0, tuck=0,
                    pat=0, point=0, fan=0, hang=0, away=0,
                    glow=1 if plugged else 0, plug=1 if plugged and grounded else 0)
-        mood = "worried" if low or self.offline or self.hot else "drowsy" if self.night else "calm"
+        mood = ("worried" if low or self.offline or self.hot else "drowsy" if self.night else
+                {"sleepy": "drowsy", "content": "calm"}.get(self.feeling, self.feeling))
+        rig.hacking = self.act == "hack" and self.state == "stand"
         rig.flap_rate = 3.0
 
         spot = QPointF(QCursor.pos())
@@ -1311,6 +1433,23 @@ class Buddy(QWidget):
         if act == "tada":
             aim.update(spread=swell, hop=5 * swell, tilt=6 * swell)
             return "bliss" if t > 0.25 else "happy"
+        if act == "hack":  # types a command, then admires the answer
+            command, answer = self.hack
+            letters = int(clamp((t - 0.08) / 0.45, 0, 1) * len(command))
+            self.message = (command[:letters], answer if t > 0.62 else "", "code")
+            self.message_until = self.act_start + self.act_time + 1.2
+            aim.update(nod=4 + 2 * math.sin(self.clock * 16) * (t < 0.55), hop=5 * swell * (t > 0.62))
+            rig.look = QPointF(0, -1)
+            return "focused" if t < 0.62 else "happy"
+        if act == "festive":
+            aim.update(hop=12 * abs(math.sin(t * math.pi * 3)), tilt=7 * math.sin(t * math.tau * 1.5),
+                       spread=0.6 * swell)
+            return "happy"
+        if act == "huff":  # turns his back on you, more or less
+            way = -1 if self.cursor.x() > self.feet.x() else 1
+            aim.update(turn=way * 0.95, nod=-4, ear_l=-24, ear_r=24, squash=-0.05 * swell)
+            rig.look = QPointF(way, -0.4)
+            return "grumpy"
         if act == "clicked":
             aim.update(spread=0.8 * swell)
             return "happy"
@@ -1358,6 +1497,8 @@ class Buddy(QWidget):
         self.held_by = None
         if self.panel.opened:
             self.panel.pop_close()
+        if self.state in ("stand", "walk"):
+            self.feel_event("trick")
         self.do_trick()
 
     def mousePressEvent(self, event):
@@ -1393,7 +1534,7 @@ class Buddy(QWidget):
             return
         speed = self.throw_speed()
         if math.hypot(speed.x(), speed.y()) > 650:
-            self.say("Wheee!", 2)
+            self.say("Wheee!" if self.feel_event("throw") == "throw" else "Too much!", 2)
             self.tumble(speed)
         elif self.settings.get("stay"):
             self.settle()
@@ -1419,6 +1560,7 @@ class Buddy(QWidget):
             self.attention()
             if self.clock > self.petted_until:
                 self.rig.kick(squash=-2)
+                self.feel_event("pet")
             self.petted_until = self.clock + 1.1
 
     def leaveEvent(self, _event):
@@ -1526,6 +1668,7 @@ def main():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     buddy = Buddy()
+    app.aboutToQuit.connect(buddy.mind.save)
     signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
     buddy.show()
     sys.exit(app.exec())

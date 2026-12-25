@@ -20,6 +20,7 @@ LIMITS = [("100", "100%"), ("80", "80%"), ("70", "70%"), ("auto", "Auto")]
 RANGES = [(6 * 3600, "6h"), (24 * 3600, "24h"), (7 * 86400, "7d"), (None, "Health")]
 SIZES = [("small", "Small"), ("medium", "Medium"), ("large", "Large")]
 ENERGIES = [("calm", "Calm"), ("normal", "Normal"), ("playful", "Playful")]
+OUTFITS = [("auto", "Auto"), ("santa", "Santa"), ("hacker", "Hacker"), ("none", "None")]
 BEDTIMES = [(21, "9 PM"), (22, "10 PM"), (23, "11 PM"), (0, "12 AM"), (None, "Never")]
 PURPLE, INK, DIM, LINE = QColor("#bd93f9"), QColor("#f8f8f2"), QColor("#b6bfdb"), QColor("#3b3e50")
 OUT = QEasingCurve.Type.OutCubic
@@ -354,6 +355,7 @@ class Panel(QWidget):
         self.job = None
         self.info = None
         self.thermometer = lambda: None  # Volt lends his
+        self.about = lambda: ()          # how he feels, and what he remembers
         self.origin = lambda: None       # where the panel unfolds from
         self.system = System()
         self.range = RANGES[0][0]
@@ -478,14 +480,23 @@ class Panel(QWidget):
 
     def volt_page(self):
         page, box = self.blank_page()
-        for name, key, options, usual in (("Size", "size", SIZES, "medium"),
+        self.choices = {}
+        for name, key, options, usual in (("Outfit", "outfit", OUTFITS, "auto"),
+                                          ("Size", "size", SIZES, "medium"),
                                           ("Energy", "energy", ENERGIES, "normal"),
                                           ("Bedtime", "bedtime", BEDTIMES, 23)):
-            box.addWidget(QLabel(name))
-            box.addLayout(Choice(self, options, self.settings.get(key, usual),
-                                 lambda value, k=key: self.set_option(k, value)))
-        note = QLabel("Calm moves the least and uses the least power.", objectName="dim")
-        box.insertWidget(4, note)
+            self.choices[key] = Choice(self, options, self.settings.get(key, usual),
+                                       lambda value, k=key: self.set_option(k, value))
+            row = QHBoxLayout()
+            label = QLabel(name)
+            label.setFixedWidth(62)
+            row.addWidget(label)
+            row.addLayout(self.choices[key], 1)
+            box.addLayout(row)
+        note = QLabel("Auto dresses him up for holidays. Calm moves the least and uses the "
+                      "least power.", objectName="dim")
+        note.setWordWrap(True)
+        box.addWidget(note)
         box.addSpacing(4)
         self.quiet = QCheckBox("Quiet mode: no wandering or chasing",
                                checked=self.settings.get("quiet", False))
@@ -500,8 +511,8 @@ class Panel(QWidget):
             box.addWidget(tick)
         box.addStretch()
         row = QHBoxLayout()
-        self.snacks = QLabel("", objectName="dim")
-        row.addWidget(self.snacks)
+        self.memories = QLabel("", objectName="dim")
+        row.addWidget(self.memories)
         row.addStretch()
         leave = QPushButton("Quit Volt")
         leave.clicked.connect(self.quit_clicked)
@@ -519,8 +530,7 @@ class Panel(QWidget):
             self.system.reset()
             self.gauge_timer.start(700)  # a quick first look, then every 2 seconds
         else:
-            count = self.settings.get("bugs_eaten", 0)
-            self.snacks.setText(f"Bugs eaten: {count}")
+            self.memories.setText("\n".join(self.about()))
 
     def set_option(self, name, value):
         self.settings[name] = value
