@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QHBoxLayout,
 
 import battery
 import battery_limit
-from desktop import FLOATING
+from desktop import FLOATING, monitor_at
 from system import System
 
 HERE = Path(__file__).resolve().parent
@@ -564,8 +564,9 @@ class Panel(QWidget):
 
     # --- opening and closing --------------------------------------------
     def pop_open(self):
-        """Unfold from Volt's sign to the center of the screen."""
+        """Unfold from Volt's sign to the center of the monitor he's on."""
         if not self.isVisible():
+            self.area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
             self.adjustSize()
             for number in self.values.values():
                 number.rewind()
@@ -600,12 +601,11 @@ class Panel(QWidget):
 
     def unfold(self, amount):
         """Slide the window along its path. Keeps to where the top panel allows."""
-        area = QApplication.primaryScreen().availableGeometry()
-        center = QPointF(area.center())
+        center = QPointF(self.area.center())
         start = self.origin() or center
         middle = start + (center - start) * min(amount, 1)
         corner = middle - QPointF(self.width() / 2, self.height() / 2)
-        x, y = round(corner.x()), max(round(corner.y()), area.top())
+        x, y = round(corner.x()), max(round(corner.y()), self.area.top())
         self.shift = QPointF(0, corner.y() - y)
         self.move(x, y)
         self.update()

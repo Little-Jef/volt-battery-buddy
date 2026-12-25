@@ -15,7 +15,7 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import QObject, QPoint, QPointF, Qt, pyqtSignal  # noqa: E402
+from PyQt6.QtCore import QObject, QPoint, QPointF, QRect, Qt, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import QCursor, QImage, QPainter  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 import battery  # noqa: E402
 import battery_limit  # noqa: E402
 import buddy  # noqa: E402
+import desktop  # noqa: E402
 import panel  # noqa: E402
 from desktop import Window  # noqa: E402
 from mind import Mind  # noqa: E402
@@ -237,6 +238,102 @@ class VoltTest(unittest.TestCase):
         self.window()
         self.run_for(1)
         self.assertTrue(self.volt.isVisible())
+
+    def monitors(self, *areas):
+        """Plug in these monitors, given as (x, y, width, height)."""
+        found = [QRect(*area) for area in areas]
+        for module in (desktop, buddy):
+            patch = mock.patch.object(module, "monitors", lambda: found)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return found
+
+    def two_monitors(self):
+        self.volt.next_walk = 1e9
+        return self.monitors((0, 0, 1920, 1080), (1920, 0, 1920, 1080))
+
+    def test_follows_a_maximized_window_to_another_monitor_and_back(self):
+        self.volt.next_walk = 1e9
+        for second in ((1920, 0, 1920, 1080), (1920, 200, 1280, 720)):
+            left, right = self.monitors((0, 0, 1920, 1080), second)
+            for monitor in (right, left):
+                self.window(x=monitor.left(), y=monitor.top(), width=monitor.width(), maximized=True)
+                self.run_for(6)
+                self.assertEqual(self.volt.state, "stand")
+                self.assertTrue(monitor.left() < self.volt.feet.x() < monitor.right())
+                self.assertEqual(self.volt.feet.y(), monitor.bottom() + 1)
+
+    def test_lands_on_a_window_on_another_monitor(self):
+        self.two_monitors()
+        self.window(x=2400, y=400)
+        self.run_for(6)
+        self.assertEqual((self.volt.perch.window, self.volt.feet.y()), (7, 400))
+        self.assertTrue(2400 < self.volt.feet.x() < 2900)
+
+    def test_rides_a_window_from_one_monitor_to_the_other(self):
+        self.two_monitors()
+        self.window(x=1300, y=400)
+        self.run_for(6)
+        steps = []
+
+        def drag(t):
+            steps.append(self.volt.feet.x())
+            self.window(x=int(1300 + 400 * t), y=400)
+        self.assertEqual(self.run_for(3, each=drag), ["stand"])
+        self.assertGreater(self.volt.feet.x(), 1920)
+        self.assertLess(max(abs(b - a) for a, b in zip(steps, steps[1:])), 12)  # no jumps
+
+    def test_a_throw_crosses_to_the_other_monitor(self):
+        _left, right = self.two_monitors()
+        self.volt.feet = QPointF(1700, 900)
+        self.volt.tumble(QPointF(2600, -600))
+        self.run_for(9)
+        self.assertGreater(self.volt.feet.x(), right.left())
+        self.assertEqual(self.volt.feet.y(), right.bottom() + 1)
+
+    def test_chases_the_mouse_onto_the_other_monitor(self):
+        self.two_monitors()
+        self.run_for(1)
+        with mock.patch.object(buddy.QCursor, "pos", lambda: QPoint(2900, 500)):
+            self.run_for(0.1)
+            self.volt.start_chase(30)
+            self.run_for(5)
+        self.assertLess(abs(self.volt.feet.x() - 2900), 200)
+
+    def test_stays_on_the_other_monitor_until_it_is_unplugged(self):
+        self.two_monitors()
+        self.volt.feet = QPointF(2500, 700)
+        self.volt.set_stay(True)
+        self.volt.settle()
+        self.run_for(3)
+        self.assertEqual(self.volt.feet, QPointF(2500, 700))
+        only, = self.monitors((0, 0, 1920, 1080))
+        self.run_for(1)
+        self.assertLess(self.volt.feet.x(), only.right())
+
+    def test_comes_back_when_the_other_monitor_is_unplugged(self):
+        self.two_monitors()
+        self.window(x=1920, y=0, width=1920, maximized=True)
+        self.run_for(6)
+        self.volt.desktop.front = None
+        only, = self.monitors((0, 0, 1920, 1080))
+        self.run_for(6)
+        self.assertLess(self.volt.feet.x(), only.right())
+
+    def test_panel_opens_on_his_monitor(self):
+        _left, right = self.two_monitors()
+        self.window(x=1920, y=0, width=1920, maximized=True)
+        self.run_for(6)
+        self.volt.toggle_panel()
+        QTest.qWait(600)
+        self.assertTrue(right.contains(self.volt.panel.geometry().center()))
+
+    def test_monitors_above_each_other(self):
+        self.volt.next_walk = 1e9
+        for monitor in self.monitors((0, 0, 1920, 1080), (0, 1080, 1920, 1080)):
+            self.window(x=0, y=monitor.top(), width=1920, maximized=True)
+            self.run_for(6)
+            self.assertEqual(self.volt.feet.y(), monitor.bottom() + 1)
 
     def test_stays_put_when_asked(self):
         self.volt.set_stay(True)

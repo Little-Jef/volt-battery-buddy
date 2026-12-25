@@ -8,6 +8,7 @@ import os
 from collections import namedtuple
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QGuiApplication
 
 Window = namedtuple("Window", "id kind x y width maximized fullscreen")
 
@@ -19,6 +20,19 @@ if os.environ.get("WAYLAND_DISPLAY"):
     # Some Wayland desktops move his window (GNOME keeps it off the screen's edge, so he'd
     # hover above the floor) or won't move it at all. This way they leave it where he puts it.
     FLOATING |= Qt.WindowType.X11BypassWindowManagerHint
+
+
+def monitors():
+    """The usable area of every monitor."""
+    return [screen.availableGeometry() for screen in QGuiApplication.screens()]
+
+
+def monitor_at(spot):
+    """The usable area of the monitor this spot is on, or the nearest one."""
+    def distance(area):
+        return (max(area.left() - spot.x(), 0, spot.x() - area.right())
+                + max(area.top() - spot.y(), 0, spot.y() - area.bottom()))
+    return min(monitors(), key=distance)
 
 
 class _Attributes(c.Structure):
