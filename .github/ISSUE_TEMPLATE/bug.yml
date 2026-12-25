@@ -1,0 +1,38 @@
+name: Bug
+description: Something about Volt isn't working right
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A picture or short video helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: |
+        1. Open a window
+        2. Drag it quickly
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Volt's version, and how you installed him
+      placeholder: 2.1.0, from the .deb
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Paste what this prints. It only reads information, and leaves out serial numbers and your name.
+        - Installed the .deb or used pipx: `volt-battery-diagnose`
+        - Used install.sh: `python3 ~/.local/share/volt/battery_limit.py diagnose`
+      render: text
+    validations:
+      required: false
