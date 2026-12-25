@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Set the battery charge limit on a Dynabook Portege X40-K.
+"""Set the battery charge limit.
 
 Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto | restore
 
-Uses the laptop firmware's own BatteryChargeMode setting (0x0184) through the
-acpi_call kernel module, which is loaded only while this script runs.
+Two ways of doing it, picked automatically:
 
-The firmware forgets the limit when the laptop restarts. If the startup service is
+  standard   Linux's own charge_control_end_threshold file, which many ThinkPad, ASUS,
+             Dell, Framework, LG, Samsung, System76 and other laptops offer.
+  dynabook   The Dynabook Portege X40-K has no such file, so this uses its firmware's
+             BatteryChargeMode setting (0x0184) through the acpi_call kernel module,
+             which is loaded only while this script runs. It's locked to that exact model.
+
+Many laptops forget the limit when they restart. If the startup service is
 installed (install_service.sh), it runs "restore" to set your last choice again.
 """
 import os
@@ -24,10 +29,60 @@ NAMES = {0: "100% (no limit)", 1: "80%", 2: "Auto (firmware decides)", 3: "70%"}
 ERRORS = {0x80: "not supported", 0x83: "invalid value", 0x84: "write protected"}
 
 CALL = Path("/proc/acpi/call")
-BATTERY = Path("/sys/class/power_supply/BAT1")
+POWER = Path("/sys/class/power_supply")
+END, START = "charge_control_end_threshold", "charge_control_start_threshold"
 SAVED = Path("/etc/volt-charge-limit")  # exists only when the startup service is installed
 
 
+def read_text(path):
+    try:
+        return path.read_text().strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def batteries():
+    """The laptop's own batteries, not the ones in a wireless mouse or headset."""
+    found = sorted(POWER.glob("*")) if POWER.exists() else []
+    return [b for b in found if read_text(b / "type") == "Battery"
+            and read_text(b / "scope") != "Device"]
+
+
+def method():
+    """How this laptop's limit can be set: "dynabook", "standard" or None."""
+    if read_text(Path("/sys/class/dmi/id/product_name")) == SUPPORTED_MODEL:
+        return "dynabook"
+    return "standard" if any((b / END).exists() for b in batteries()) else None
+
+
+def options():
+    return {"dynabook": ("100", "80", "70", "auto"), "standard": ("100", "80", "70")}.get(method(), ())
+
+
+# --- the standard Linux way --------------------------------------------------
+def standard_limit():
+    return next((int(text) for text in (read_text(b / END) for b in batteries())
+                 if text.isdigit()), None)
+
+
+def set_standard(limit):
+    for battery in batteries():
+        end, start = battery / END, battery / START
+        if not end.exists():
+            continue
+        try:
+            begin = read_text(start)
+            if begin.isdigit() and int(begin) >= limit:  # must stay below the end
+                start.write_text(str(limit - 5))
+            end.write_text(str(limit))
+        except OSError as error:
+            sys.exit(f"This laptop refused a {limit}% limit ({error.strerror}).")
+    now = standard_limit()
+    if now != limit:
+        sys.exit(f"The laptop chose {now}% instead of {limit}%. It may only accept certain limits.")
+
+
+# --- the Dynabook way --------------------------------------------------------
 def split_reply(reply):
     """Split "[0x0, {0x84, 0x01}, 0x3]" into its items, as numbers.
 
@@ -76,16 +131,34 @@ def main():
     command = sys.argv[1].lower().rstrip("%") if len(sys.argv) == 2 else ""
     if command not in ("status", "restore") and command not in MODES:
         sys.exit(__doc__)
-    if os.geteuid() != 0:
+    how = method()
+    if how is None:
+        sys.exit("This laptop doesn't offer a charge limit that Volt knows how to set.")
+    if os.geteuid() != 0 and not (how == "standard" and command == "status"):
         sys.exit(f"This needs admin rights. Run: sudo python3 {sys.argv[0]} {command}")
-    model = Path("/sys/class/dmi/id/product_name").read_text().strip()
-    if model != SUPPORTED_MODEL:
-        sys.exit(f"Made for the {SUPPORTED_MODEL}, but this is a {model}. Stopping.")
-
     restoring = command == "restore"
     if restoring:
         command = saved_choice()
+    if command != "status" and command not in options():
+        sys.exit(f"This laptop doesn't have the {command} setting.")
+    limit = use_standard(command, restoring) if how == "standard" else use_dynabook(command, restoring)
+    if command != "status" and not restoring and SAVED.exists():
+        SAVED.write_text(command + "\n")
+    print("Charge limit:", limit)
+    for battery in batteries()[:1]:
+        print("Battery:     ", read_text(battery / "capacity") + "%,", read_text(battery / "status"))
 
+
+def use_standard(command, restoring):
+    if restoring:
+        print(f"Before:       {standard_limit()}%")
+    if command != "status":
+        set_standard(int(command))
+    now = standard_limit()
+    return "unknown" if now is None else "100% (no limit)" if now == 100 else f"{now}%"
+
+
+def use_dynabook(command, restoring):
     was_loaded = CALL.exists()
     if not was_loaded:
         subprocess.run(["/usr/sbin/modprobe", "acpi_call"], check=True)
@@ -97,16 +170,12 @@ def main():
             firmware(WRITE, MODES[command])
             if read_mode() != MODES[command]:
                 sys.exit("The setting did not change.")
-            if SAVED.exists() and not restoring:
-                SAVED.write_text(command + "\n")
         mode = read_mode()
     finally:
         if not was_loaded:
             subprocess.run(["/usr/sbin/rmmod", "acpi_call"], check=False)
 
-    print("Charge limit:", NAMES.get(mode, f"unknown ({mode})"))
-    print("Battery:     ", (BATTERY / "capacity").read_text().strip() + "%,",
-          (BATTERY / "status").read_text().strip())
+    return NAMES.get(mode, f"unknown ({mode})")
 
 
 if __name__ == "__main__":

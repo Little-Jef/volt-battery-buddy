@@ -43,7 +43,10 @@ def _function(library, name, result, *arguments):
 
 class Desktop:
     def __init__(self):
-        x11, xss, xext = (c.CDLL(n) for n in ("libX11.so.6", "libXss.so.1", "libXext.so.6"))
+        try:
+            x11, xss, xext = (c.CDLL(n) for n in ("libX11.so.6", "libXss.so.1", "libXext.so.6"))
+        except OSError as error:
+            raise RuntimeError(f"Volt is missing a system library: {error}") from None
         ptr, ulong, integer = c.c_void_p, c.c_ulong, c.c_int
         _function(x11, "XSetErrorHandler", ptr, _ErrorHandler)(_ignore_errors)
         self.display = _function(x11, "XOpenDisplay", ptr, c.c_char_p)(None)

@@ -1,0 +1,13 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-pyqt6 fonts-dejavu-core libxss1
+      - run: /usr/bin/python3 -m unittest discover tests
+        env:
+          QT_QPA_PLATFORM: offscreen

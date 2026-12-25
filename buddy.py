@@ -328,7 +328,7 @@ class Buddy(QWidget):
                 self.say("Unplugged!")
                 self.do("unplugged", 1.6)
                 self.rig.kick(squash=2, swing=120)
-        full = self.info["status"] != "Charging" and self.info["plugged"]
+        full = self.info["status"] in ("Not charging", "Full", "Discharging") and self.info["plugged"]
         if full and old["status"] == "Charging":
             self.react("belly")
         low = self.info["percent"] <= 20 and not self.info["plugged"]
@@ -344,7 +344,8 @@ class Buddy(QWidget):
         self.feel_heat()
         if self.clock >= self.next_log:
             self.next_log = self.clock + 600
-            battery.log_health(self.info["health"])
+            if self.info["health"]:
+                battery.log_health(self.info["health"])
             self.mind.pass_time(time.time())
             self.mind.changed = True
             self.mind.save()
@@ -1467,11 +1468,13 @@ class Buddy(QWidget):
         if self.clock < self.message_until:
             return self.message
         info = self.info
-        pages = [battery.describe(info, self.settings.get("limit")), f"Health {info['health']}%"]
+        pages = [battery.describe(info, self.settings.get("limit"))]
+        if info["health"]:
+            pages.append(f"Health {info['health']}%")
         tail, hours = battery.time_left(info, self.settings.get("limit"))
         if hours is not None:
             pages.append(f"{battery.format_hours(hours)} {tail}")
-        if self.settings.get("limit") in ("80", "70"):
+        if battery.goal(self.settings.get("limit")):
             pages.append(f"Limit {self.settings['limit']}%")
         pages = [(f"{info['percent']}%", page, "") for page in pages]
         if self.offline:
@@ -1674,7 +1677,11 @@ def main():
         return
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
-    buddy = Buddy()
+    try:
+        buddy = Buddy()
+    except RuntimeError as problem:  # not something that trying again would fix
+        print(problem, file=sys.stderr)
+        sys.exit(3)
     app.aboutToQuit.connect(buddy.mind.save)
     signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
     buddy.show()

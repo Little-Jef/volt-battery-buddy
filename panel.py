@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QHBoxLayout,
                              QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 import battery
+import battery_limit
 from system import System
 
 HERE = Path(__file__).resolve().parent
@@ -17,7 +18,7 @@ INSTALLED = Path("/usr/local/lib/volt/battery_limit.py")  # the startup service'
 LAUNCHER = HERE / "start.sh"
 AUTOSTART = Path.home() / ".config/autostart/battery-buddy.desktop"
 MARGIN = 24  # room around the panel for the pop to overshoot into
-LIMITS = [("100", "100%"), ("80", "80%"), ("70", "70%"), ("auto", "Auto")]
+LIMIT_NAMES = {"100": "100%", "80": "80%", "70": "70%", "auto": "Auto"}
 RANGES = [(6 * 3600, "6h"), (24 * 3600, "24h"), (7 * 86400, "7d"), (None, "Health")]
 SIZES = [("small", "Small"), ("medium", "Medium"), ("large", "Large")]
 ENERGIES = [("calm", "Calm"), ("normal", "Normal"), ("playful", "Playful")]
@@ -436,8 +437,10 @@ class Panel(QWidget):
         self.story = QLabel(" ", objectName="dim")
         box.addWidget(self.story)
 
-        box.addWidget(QLabel("Stop charging at"))
-        self.limits = Choice(self, LIMITS, None, self.run_helper)
+        limits = [(name, LIMIT_NAMES[name]) for name in battery_limit.options()]
+        heading = QLabel("Stop charging at")
+        box.addWidget(heading)
+        self.limits = Choice(self, limits, None, self.run_helper)
         self.mode_buttons = self.limits.buttons
         self.check = QPushButton("Check now")
         self.check.clicked.connect(lambda: self.run_helper("status"))
@@ -446,6 +449,9 @@ class Panel(QWidget):
         self.note = QLabel("", objectName="dim")
         self.note.setWordWrap(True)
         box.addWidget(self.note)
+        self.can_limit = bool(limits)
+        heading.setVisible(self.can_limit)
+        self.check.setVisible(self.can_limit)
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Battery trend"))
@@ -615,6 +621,8 @@ class Panel(QWidget):
     def show_mode(self, message=None):
         self.limits.select(self.settings.get("limit"))
         checked = self.settings.get("limit_checked")
+        if not self.can_limit:
+            message = "This laptop doesn't offer a charge limit that Volt knows how to set."
         if self.past and not message:
             message = (f"Still charging above {self.settings.get('limit')}%, so the limit isn't "
                        "working. Press it again to set it.")
@@ -630,9 +638,11 @@ class Panel(QWidget):
         self.job = QProcess(self)
         self.job.finished.connect(self.helper_done)
         self.job.errorOccurred.connect(self.helper_failed)
-        self.job.start("pkexec", ["/usr/bin/python3", "-I",
-                                  str(INSTALLED if INSTALLED.exists() else HERE / "battery_limit.py"),
-                                  command])
+        script = str(INSTALLED if INSTALLED.exists() else HERE / "battery_limit.py")
+        line = ["pkexec", "/usr/bin/python3", "-I", script, command]
+        if command == "status" and battery_limit.method() == "standard":
+            line = ["/usr/bin/python3", "-I", str(HERE / "battery_limit.py"), command]
+        self.job.start(line[0], line[1:])
 
     def set_busy(self, busy):
         for button in [*self.mode_buttons.values(), self.check]:
@@ -649,7 +659,7 @@ class Panel(QWidget):
         err = bytes(self.job.readAllStandardError()).decode().strip()
         self.job = None
         self.set_busy(False)
-        found = re.search(r"Charge limit: (100|80|70|Auto)", out)
+        found = re.search(r"Charge limit: (\d+|Auto)", out)
         if code == 0 and found:
             self.settings["limit"] = found[1].lower()
             self.settings["limit_checked"] = time.strftime("%b %d at %H:%M")
@@ -717,7 +727,7 @@ class Panel(QWidget):
         except Exception:
             segments = []
         segments = [s for s in ([p for p in seg if p[0] >= now - seconds] for seg in segments) if s]
-        limit = {"80": 80, "70": 70}.get(self.settings.get("limit"))
+        limit = battery.goal(self.settings.get("limit"))
         self.chart.show_data(segments, now - seconds, now, limit,
                              empty="" if segments else "No history yet")
         if self.info:

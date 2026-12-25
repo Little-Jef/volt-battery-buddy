@@ -64,7 +64,7 @@ class ReplyTest(unittest.TestCase):
         if saved is not None:
             choice.write_text(saved)
         real = Path.read_text
-        with mock.patch.multiple(limit, CALL=firmware, BATTERY=folder, SAVED=choice), \
+        with mock.patch.multiple(limit, CALL=firmware, SAVED=choice, batteries=lambda: [folder]), \
                 mock.patch.object(sys, "argv", ["battery_limit.py", word]), \
                 mock.patch("os.geteuid", return_value=0), \
                 mock.patch.object(Path, "read_text", lambda p, *a, **k: limit.SUPPORTED_MODEL
@@ -86,6 +86,87 @@ class ReplyTest(unittest.TestCase):
         self.assertEqual(self.command("70", "80\n")[:2], (3, "70\n"))
         self.assertEqual(self.command("70")[:2], (3, None))
         self.assertEqual(self.command("status", "80\n", mode=2)[:2], (2, "80\n"))
+
+
+
+class StandardTest(unittest.TestCase):
+    """Laptops with Linux's own charge limit files, made up in a temporary folder."""
+
+    def setUp(self):
+        self.power = Path(tempfile.mkdtemp())
+        self.saved = self.power / "choice"
+        for patch in (mock.patch.object(limit, "POWER", self.power),
+                      mock.patch.object(limit, "SAVED", self.saved),
+                      mock.patch.object(limit, "SUPPORTED_MODEL", "some other laptop")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def supply(self, name, **files):
+        (self.power / name).mkdir()
+        for file, text in files.items():
+            (self.power / name / file).write_text(str(text) + "\n")
+        return self.power / name
+
+    def run_command(self, word, uid=0):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["battery_limit.py", word]), \
+                mock.patch("os.geteuid", return_value=uid), contextlib.redirect_stdout(out):
+            limit.main()
+        return out.getvalue()
+
+    def thinkpad(self):
+        return self.supply("BAT0", type="Battery", capacity=61, status="Charging",
+                           charge_control_start_threshold=90, charge_control_end_threshold=100)
+
+    def test_sets_and_restores(self):
+        bat = self.thinkpad()
+        self.assertEqual((limit.method(), limit.options()), ("standard", ("100", "80", "70")))
+        self.assertIn("Charge limit: 80%", self.run_command("80"))
+        self.assertEqual((bat / limit.START).read_text(), "75")  # start must stay below the end
+        self.assertIn("Charge limit: 100% (no limit)", self.run_command("100"))
+        self.saved.write_text("70\n")
+        self.assertIn("Before:       100%", self.run_command("restore"))
+        self.assertEqual((bat / limit.END).read_text(), "70")
+
+    def test_reading_needs_no_password_but_changing_does(self):
+        self.thinkpad()
+        self.assertIn("100%", self.run_command("status", uid=1000))
+        with self.assertRaises(SystemExit):
+            self.run_command("80", uid=1000)
+        with self.assertRaises(SystemExit):
+            self.run_command("auto")
+
+    def test_says_so_when_the_laptop_picks_another_number(self):
+        self.thinkpad()
+        with mock.patch.object(limit, "standard_limit", return_value=60):
+            with self.assertRaises(SystemExit) as stop:
+                self.run_command("80")
+        self.assertIn("chose 60%", str(stop.exception))
+
+    def test_ignores_mouse_batteries_and_laptops_without_a_limit(self):
+        self.supply("hidpp_battery_0", type="Battery", scope="Device", capacity=50)
+        self.assertEqual((limit.batteries(), limit.method()), ([], None))
+        self.supply("BAT0", type="Battery", capacity=50)
+        self.assertEqual([b.name for b in limit.batteries()], ["BAT0"])
+        self.assertEqual(limit.options(), ())
+        with self.assertRaises(SystemExit):
+            self.run_command("80")
+
+    def test_battery_readings_on_different_laptops(self):
+        import battery
+        self.assertEqual(battery.read()["status"], "No battery")
+        self.supply("AC", type="Mains", online=0)
+        self.supply("usb", type="USB", online=1)  # the real charger has the last word
+        bat = self.supply("BAT0", type="Battery", capacity=50, status="Discharging",
+                          charge_full=4000000, charge_full_design=5000000, charge_now=2000000,
+                          current_now=1000000, voltage_now=12000000, voltage_min_design=11000000)
+        info = battery.read()
+        self.assertEqual((info["plugged"], info["health"], info["watts"]), (False, 80, 12.0))
+        self.assertAlmostEqual(info["hours"], 22 / 12)
+        for file in ("charge_full", "charge_full_design", "charge_now", "current_now"):
+            (bat / file).unlink()
+        info = battery.read()
+        self.assertEqual((info["percent"], info["health"], info["hours"]), (50, None, None))
 
 
 if __name__ == "__main__":

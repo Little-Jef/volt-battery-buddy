@@ -46,13 +46,11 @@ def describe_gadget(folder):
 
 
 def find_thermometer():
-    for folder in Path("/sys/class/hwmon").glob("hwmon*"):
-        try:
-            if (folder / "name").read_text().strip() == "coretemp":
-                return folder / "temp1_input"
-        except OSError:
-            pass
-    return None
+    """The processor's sensor, which goes by different names on different computers."""
+    found = {read_text(folder / "name"): folder / "temp1_input"
+             for folder in (DEVICES / "class/hwmon").glob("hwmon*")}
+    return next((found[name] for name in ("coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz")
+                 if name in found), None)
 
 
 class Senses(QObject):

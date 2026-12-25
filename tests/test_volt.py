@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,6 +21,7 @@ from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 import battery  # noqa: E402
+import battery_limit  # noqa: E402
 import buddy  # noqa: E402
 import panel  # noqa: E402
 from desktop import Window  # noqa: E402
@@ -80,6 +82,7 @@ class VoltTest(unittest.TestCase):
         self.battery = dict(BATTERY)
         battery.read = lambda: dict(self.battery)
         buddy.Desktop, buddy.Senses = PretendDesktop, PretendSenses
+        self.offer_limits("100", "80", "70", "auto")  # whatever this computer is
         buddy.Buddy.hour = staticmethod(lambda: self.hour)
         self.hour = 14
         buddy.Buddy.today = staticmethod(lambda: self.date)
@@ -89,6 +92,11 @@ class VoltTest(unittest.TestCase):
         self.volt.show()
         self.area = self.volt.area()
         self.canvas = QImage(290, 290, QImage.Format.Format_ARGB32_Premultiplied)
+
+    def offer_limits(self, *limits):
+        patch = mock.patch.object(battery_limit, "options", lambda: limits)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def run_for(self, seconds, fps=60, each=None):
         seen = []
@@ -707,6 +715,20 @@ class VoltTest(unittest.TestCase):
         self.battery.update(status="Discharging")
         self.run_for(8)
         self.assertEqual(self.volt.message[0], "So full!")
+
+    def test_copes_with_missing_readings_and_no_limit(self):
+        self.offer_limits()
+        self.battery.update(percent=100, status="No battery", plugged=True, health=None, hours=None)
+        volt = buddy.Buddy()
+        volt.timer.stop()
+        for _ in range(1200):
+            volt.step(1 / 30)
+        volt.toggle_panel()
+        QTest.qWait(700)
+        self.assertEqual(volt.panel.values["health"].text(), "--")
+        self.assertIn("doesn't offer", volt.panel.note.text())
+        self.assertEqual(volt.panel.mode_buttons, {})
+        self.assertNotIn("belly", volt.queue)
 
     def test_battery_story(self):
         now = 1_800_000_000
