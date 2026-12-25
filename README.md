@@ -122,9 +122,28 @@ sh ~/.local/share/volt/install.sh remove
 
 His memories stay in `~/.local/share/battery-buddy`. Delete that folder too if you want everything gone.
 
+## Talk to him from the terminal
+
+While Volt is running, the `volt` command lets you, or any script, talk to him:
+
+```sh
+make; volt say "Build finished"   # put a message on his sign
+volt trick flip                   # flip, whirl, toss or loop, or leave it out for a surprise
+volt outfit santa                 # santa, hacker, none or auto
+volt hide                         # tuck him into the corner
+volt show                         # bring him back
+volt status                       # how the battery and Volt are doing
+```
+
+If you're away or watching something in fullscreen, he holds up your message until you're back. Messages can be up to 240 characters.
+
+From a checkout, use `./volt` instead.
+
 ## Privacy
 
 Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, and where a notification popped up. His Computer page lists busy apps while it's open, and saves nothing.
+
+The `volt` command reaches him through a file in his folder that only your user account can open.
 
 What he remembers (settings, mood, counts of cuddles and throws, one battery health reading a day) stays in `~/.local/share/battery-buddy` on your computer.
 
@@ -143,6 +162,7 @@ Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) has ideas for every skill level
 | `mind.py` | His moods and memory |
 | `panel.py`, `menu.py` | The windows |
 | `desktop.py`, `senses.py`, `system.py` | What he notices about the computer |
+| `remote.py`, `volt` | The `volt` command |
 | `battery.py`, `battery_limit.py` | Battery readings and the charge limit |
 
 ```sh
@@ -164,6 +184,7 @@ don't let `pip` install into the system, so use [pipx](https://pipx.pypa.io) fro
 ```sh
 pipx install .
 volt-battery-buddy
+volt say "Hello!"
 volt-battery-diagnose
 ```
 

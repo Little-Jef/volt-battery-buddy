@@ -14,20 +14,22 @@ import os
 import random
 import signal
 import sys
+import textwrap
 import time
 from collections import deque, namedtuple
 from datetime import date, datetime
 
-from PyQt6.QtCore import QLockFile, QPointF, QRect, Qt, QTimer
+from PyQt6.QtCore import QLockFile, QPointF, QRect, QSocketNotifier, Qt, QTimer
 from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
 import outfits
+import remote
 from desktop import FLOATING, Desktop, monitor_at, monitors
 from menu import Item, Menu
 from mind import Mind
-from panel import Panel
+from panel import OUTFITS, Panel
 from prop import Bug, Stick
 from rig import ANCHOR as FEET
 from rig import CANVAS as SIZE
@@ -46,6 +48,8 @@ SURGE_EVERY, SURGE_TIME = 12, 2.6  # seconds between waves of charging sparks, a
 SCALES = {"small": 0.8, "medium": 1.0, "large": 1.25}
 # Energy: how long between fidgets, between walks, and before he gets bored (in seconds)
 ENERGY = {"calm": (2.5, 3, math.inf), "normal": (1, 1, 600), "playful": (0.55, 0.5, 240)}
+NOTE_TIME, NOTE_PAGE = 8, 3.5   # seconds a message stays up, and each part of a long one
+TRICKS = ("flip", "whirl", "toss", "loop")
 PET_DISTANCE = 170         # how much stroking counts as petting
 
 # Things he does now and then while standing around, and how long they take.
@@ -92,6 +96,8 @@ class Buddy(QWidget):
         self.fit()
         self.act, self.act_start, self.act_time, self.act_then = None, 0.0, 0.0, None
         self.message, self.message_until = ("", "", ""), 0.0
+        self.notes = deque()       # messages from the volt command, still to be shown
+        self.note, self.note_since, self.note_until = [], 0.0, 0.0  # the one on his sign, in parts
         self.queue = {}            # events waiting for a reaction: name -> (when, details)
         self.after_landing = None
         self.fly_x = 0.0
@@ -396,6 +402,102 @@ class Buddy(QWidget):
         getattr(self, "react_" + name)(details)
         return True
 
+    # --- the volt command -----------------------------------------------
+    def listen(self):
+        """Take requests from the volt command."""
+        try:
+            self.door = remote.listen()
+        except OSError as problem:  # he's fine without it
+            print("The volt command won't work:", problem, file=sys.stderr)
+            return
+        self.bell = QSocketNotifier(self.door.fileno(), QSocketNotifier.Type.Read, self)
+        self.bell.activated.connect(lambda: remote.answer(self.door, self.told))
+
+    def told(self, command, text=None, *_):
+        """Do what the volt command asks. Returns whether he could, and what to print."""
+        orders = {"say": self.told_say, "trick": self.told_trick, "outfit": self.told_outfit,
+                  "hide": self.told_hide, "show": self.told_show, "status": self.told_status}
+        if command not in orders:
+            return False, "Volt doesn't know that one. He may need a restart after an update."
+        if command != "status":
+            self.last_push = self.clock
+            self.timer.setInterval(16)
+        return orders[command](text)
+
+    def told_say(self, text):
+        text = " ".join("".join(c if c.isprintable() else " " for c in text or "").split())
+        if not text:
+            return False, "What should he say?"
+        if len(self.notes) >= 20:
+            return False, "Volt has 20 messages waiting already."
+        if len(text) > 240:
+            text = text[:237] + "..."
+        self.notes.append(textwrap.wrap(text, 44))
+        return True, ""
+
+    def told_trick(self, name):
+        if name is not None and name not in TRICKS:
+            return False, f"He can do: {', '.join(TRICKS)}"
+        if self.state in ("sleep", "hang"):
+            self.wake()
+        if self.state not in ("stand", "walk", "crouch", "fly") or self.to_ceiling:
+            return False, ("Volt is hiding. Bring him back with: volt show" if self.state == "tucked"
+                           else "Volt is busy. Try again in a moment.")
+        if name == "loop" and self.state in ("stand", "walk") and not self.can_loop():
+            return False, "He needs more room above him for a loop."
+        self.when_landed(lambda: self.do_trick(None if name == "loop" and not self.can_loop() else name))
+        return True, ""
+
+    def told_outfit(self, name):
+        names = [value for value, _label in OUTFITS]
+        if name is None:
+            return True, f"He has: {', '.join(names)}. Chosen: {self.settings.get('outfit', 'auto')}"
+        if name not in names:
+            return False, f"He has: {', '.join(names)}"
+        self.panel.choices["outfit"].select(name)
+        self.panel.set_option("outfit", name)
+        return True, ""
+
+    def told_hide(self, _text):
+        if self.menu or self.held_by is not None:
+            return False, "Volt is busy. Try again in a moment."
+        if self.state != "tucked":
+            self.minimize()
+        return True, ""
+
+    def told_show(self, _text):
+        if self.state == "tucked":
+            self.come_out()
+        else:
+            self.called()
+        return True, ""
+
+    def told_status(self, _text):
+        doing = {"sleep": "asleep", "hang": "asleep upside down", "tucked": "hiding in the corner",
+                 "walk": "going for a walk", "fly": "flying", "chase": "chasing your mouse",
+                 "hunt": "catching a bug", "dizzy": "dizzy"}.get(self.state, "here")
+        return True, f"Volt: {doing}, feeling {self.feeling}"
+
+    def hold_up(self):
+        """Start the message on his sign from the beginning."""
+        self.note_since = self.clock
+        self.note_until = self.clock + max(NOTE_TIME, NOTE_PAGE * len(self.note))
+
+    def show_notes(self):
+        """Hold up each message until you've had time to read it, however long you're away."""
+        if self.note and (self.away > 10 or not self.isVisible()):
+            self.hold_up()
+        elif self.clock >= self.note_until:
+            self.note = []
+        if self.notes and not self.note:
+            self.note = self.notes.popleft()
+            self.hold_up()
+            self.last_push = self.clock
+            self.rig.burst("spark", 18)
+            self.rig.kick(squash=-3, ear_l=-260, ear_r=260)
+            if self.state == "stand" and self.act in (None, *FIDGETS):
+                self.do("tada", 1.1)
+
     # --- feelings and clothes -------------------------------------------
     def feel_event(self, name):
         """Something nice or not so nice happened. Returns what he made of it."""
@@ -465,6 +567,9 @@ class Buddy(QWidget):
     def attention(self):
         self.last_attention = self.clock
 
+    def can_loop(self):
+        return not self.settings.get("stay") and self.feet.y() - self.area().top() > 460 * self.scale
+
     def do_trick(self, name=None):
         """A flip, a pirouette, a sign toss, or a loop through the air."""
         if self.state in ("sleep", "hang"):
@@ -472,9 +577,7 @@ class Buddy(QWidget):
             return
         if self.state not in ("stand", "walk"):
             return
-        choices = ["flip", "whirl", "toss"]
-        if not self.settings.get("stay") and self.feet.y() - self.area().top() > 460 * self.scale:
-            choices.append("loop")
+        choices = [trick for trick in TRICKS if trick != "loop" or self.can_loop()]
         self.trick = name or random.choice([c for c in choices if c != self.trick])
         self.interrupt()
         self.trick_from = QPointF(self.feet)
@@ -1015,6 +1118,8 @@ class Buddy(QWidget):
         if self.clock >= self.next_watch:
             self.next_watch = self.clock + (1.0 if self.state in ("sleep", "hang") else 0.5)
             self.watch()
+        if self.note or self.notes:
+            self.show_notes()
         getattr(self, "step_" + self.state)(dt)
         self.stick.step(dt)
         self.bug.step(dt)
@@ -1316,7 +1421,7 @@ class Buddy(QWidget):
             if near or low_now:
                 self.peeking = self.clock
             # Stays up a moment longer, so the sign doesn't flicker at the edge of his head.
-            peek = self.peeking is not False and self.clock - self.peeking < 0.5
+            peek = bool(self.note) or self.peeking is not False and self.clock - self.peeking < 0.5
             aim.update(away=0 if peek else 1, glow=0, plug=0, tilt=aim["turn"] * 5,
                        hop=7 if peek else 0)
             mood = "worried" if low else "happy" if peek else "drowsy" if self.night else "calm"
@@ -1497,6 +1602,9 @@ class Buddy(QWidget):
         return mood
 
     def sign_text(self):
+        if self.note:
+            part = int((self.clock - self.note_since) / NOTE_PAGE) % len(self.note)
+            return self.note[part], "", "note"
         if self.clock < self.message_until:
             return self.message
         info = self.info
@@ -1724,6 +1832,8 @@ def main():
         sys.exit(3)
     app.aboutToQuit.connect(buddy.mind.save)
     signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
+    buddy.listen()
+    app.aboutToQuit.connect(lambda: remote.address().unlink(missing_ok=True))
     buddy.show()
     sys.exit(app.exec())
 

@@ -690,6 +690,21 @@ class Rig:
         if icon == "code":
             write("$ " + big + ("" if small else "_"), QRectF(-54, -22, 110, 20), 12, ink, middle)
             write(small, QRectF(-54, 0, 110, 20), 12, soft, middle, bold=False)
+        elif icon == "note":  # any length, so make the letters as big as will fit
+            box = QRectF(-56, -26, 112, 52)
+            wrap = center | Qt.TextFlag.TextWordWrap
+            font.setBold(True)
+            for size in range(17, 7, -1):
+                font.setPixelSize(size)
+                measure = QFontMetricsF(font)
+                fits = max(map(measure.horizontalAdvance, big.split())) <= box.width()
+                if fits and measure.boundingRect(box, wrap, big).height() <= box.height():
+                    break
+            if not fits:  # a very long word, such as a link
+                wrap |= Qt.TextFlag.TextWrapAnywhere
+            p.setFont(font)
+            p.setPen(ink)
+            p.drawText(box, wrap, big)
         elif icon:
             self.paint_icon(p, icon)
             write(big, QRectF(-24, -26, 82, 30), 15, ink, middle)

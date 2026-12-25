@@ -458,6 +458,91 @@ class VoltTest(unittest.TestCase):
         self.assertEqual(self.volt.message[0], "Merry Christmas!")
         self.assertIn("day 199", self.volt.panel.about()[0])
 
+    def test_shows_a_message_then_goes_back_to_the_battery(self):
+        self.run_for(8)
+        self.assertEqual(self.volt.told("say", "  Build\n\x1b done! "), (True, ""))
+        self.run_for(1)
+        self.assertEqual(self.volt.rig.page[:2], ("Build done!", ""))
+        self.run_for(9)
+        self.assertEqual(self.volt.sign_text()[0], "60%")
+        self.assertFalse(self.volt.told("say", " \n ")[0])
+
+    def test_messages_wait_their_turn_and_long_ones_come_in_parts(self):
+        self.run_for(1)
+        words = " ".join(f"word{i}" for i in range(24))
+        self.volt.told("say", words)
+        self.volt.told("say", "second")
+        seen = []
+
+        def look(_t):
+            text, _small, icon = self.volt.sign_text()
+            if icon == "note" and text not in seen:
+                seen.append(text)
+        self.run_for(30, each=look)
+        self.assertEqual(" ".join(seen), words + " second")
+        self.volt.told("say", "x" * 5000)
+        self.assertLessEqual(sum(map(len, self.volt.notes[0])), 240)
+
+    def test_holds_a_message_until_you_are_back(self):
+        self.volt.next_walk = 1e9
+        for hour in (14, 2):  # napping, then hanging upside down
+            self.hour = hour
+            self.volt.desktop.idle = 999
+            self.run_for(8)
+            self.volt.told("say", "Done!")
+            self.run_for(60)
+            self.assertEqual(self.volt.sign_text()[0], "Done!")
+            self.volt.desktop.idle = 0
+            self.run_for(5)
+            self.assertEqual(self.volt.sign_text()[0], "Done!")
+            self.run_for(6)
+            self.assertNotEqual(self.volt.sign_text()[0], "Done!")
+
+    def test_holds_a_message_until_fullscreen_ends(self):
+        self.window(fullscreen=True)
+        self.run_for(1)
+        self.volt.told("say", "Done!")
+        self.run_for(30)
+        self.window()
+        self.run_for(2)
+        self.assertEqual(self.volt.sign_text()[0], "Done!")
+
+    def test_hides_shows_a_message_from_the_corner_and_comes_out(self):
+        self.run_for(1)
+        self.assertTrue(self.volt.told("hide")[0])
+        self.run_for(5)
+        self.assertEqual(self.volt.state, "tucked")
+        self.assertIn("volt show", self.volt.told("trick")[1])
+        self.volt.told("say", "Psst")
+        self.run_for(3)
+        self.assertLess(self.volt.rig.value["away"], 0.2)
+        self.assertEqual(self.volt.state, "tucked")
+        self.run_for(9)
+        self.assertGreater(self.volt.rig.value["away"], 0.8)
+        self.volt.told("show")
+        self.run_for(4)
+        self.assertEqual(self.volt.state, "stand")
+
+    def test_does_the_trick_he_is_told(self):
+        for trick in buddy.TRICKS:
+            self.run_for(8)
+            self.volt.next_walk = 1e9
+            if trick == "loop" and not self.volt.can_loop():
+                self.assertFalse(self.volt.told("trick", trick)[0])
+                continue
+            self.assertTrue(self.volt.told("trick", trick)[0])
+            self.assertEqual((self.volt.state, self.volt.trick), ("trick", trick))
+        self.assertIn("whirl", self.volt.told("trick", "backflip")[1])
+
+    def test_changes_outfit_when_told(self):
+        self.run_for(8)
+        self.assertTrue(self.volt.told("outfit", "santa")[0])
+        self.assertEqual((self.volt.rig.outfit, self.volt.settings["outfit"]), ("santa", "santa"))
+        self.assertIn("hacker", self.volt.told("outfit")[1])
+        self.assertFalse(self.volt.told("outfit", "tuxedo")[0])
+        self.assertFalse(self.volt.told("sing")[0])
+        self.assertEqual(self.volt.told("status"), (True, "Volt: here, feeling content"))
+
     def test_every_outfit_draws_in_every_mood(self):
         for outfit in (None, "santa", "hacker", "party", "witch"):
             self.volt.rig.wear(outfit)
