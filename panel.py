@@ -1,5 +1,8 @@
 """The window that opens when you click Volt, with Battery, Computer and Volt pages."""
 import re
+import shutil
+import sys
+import sysconfig
 import time
 from pathlib import Path
 
@@ -11,11 +14,11 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QHBoxLayout,
 
 import battery
 import battery_limit
+from desktop import FLOATING, monitor_at
 from system import System
 
 HERE = Path(__file__).resolve().parent
 INSTALLED = Path("/usr/local/lib/volt/battery_limit.py")  # the startup service's own copy
-LAUNCHER = HERE / "start.sh"
 AUTOSTART = Path.home() / ".config/autostart/battery-buddy.desktop"
 MARGIN = 24  # room around the panel for the pop to overshoot into
 LIMIT_NAMES = {"100": "100%", "80": "80%", "70": "70%", "auto": "Auto"}
@@ -44,6 +47,22 @@ QPushButton:disabled { color: #8a8ea3; }
 QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #b6bfdb; border-radius: 4px; }
 QCheckBox::indicator:checked { background: #bd93f9; border-color: #bd93f9; }
 """
+
+
+def launcher():
+    """The restart wrapper in a source install, or the installed console command."""
+    bundled = HERE / "start.sh"
+    if bundled.is_file():
+        return bundled
+    running = Path(sys.argv[0]).resolve()
+    if running.name == "volt-battery-buddy" and running.is_file():
+        return running
+    return Path(sysconfig.get_path("scripts")) / "volt-battery-buddy"
+
+
+def system_python():
+    """The Python to run as root: never a virtual environment's, which its owner could change."""
+    return shutil.which("python3", path="/usr/bin:/usr/local/bin") or str(Path(sys.executable).resolve())
 
 
 def animation(owner, changed, milliseconds, curve=OUT):
@@ -347,9 +366,7 @@ class Panel(QWidget):
     quit_clicked = pyqtSignal()
 
     def __init__(self, settings):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus)  # never steal typing
+        super().__init__(None, FLOATING)  # never steal typing
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Battery Buddy")
@@ -440,6 +457,9 @@ class Panel(QWidget):
         limits = [(name, LIMIT_NAMES[name]) for name in battery_limit.options()]
         heading = QLabel("Stop charging at")
         box.addWidget(heading)
+        self.tip = QLabel("Plugged in a lot? Stopping at 80% helps your battery last longer.",
+                          objectName="dim")
+        box.addWidget(self.tip)
         self.limits = Choice(self, limits, None, self.run_helper)
         self.mode_buttons = self.limits.buttons
         self.check = QPushButton("Check now")
@@ -451,6 +471,7 @@ class Panel(QWidget):
         box.addWidget(self.note)
         self.can_limit = bool(limits)
         heading.setVisible(self.can_limit)
+        self.tip.setVisible(self.can_limit)
         self.check.setVisible(self.can_limit)
 
         row = QHBoxLayout()
@@ -547,8 +568,9 @@ class Panel(QWidget):
 
     # --- opening and closing --------------------------------------------
     def pop_open(self):
-        """Unfold from Volt's sign to the center of the screen."""
+        """Unfold from Volt's sign to the center of the monitor he's on."""
         if not self.isVisible():
+            self.area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
             self.adjustSize()
             for number in self.values.values():
                 number.rewind()
@@ -583,12 +605,11 @@ class Panel(QWidget):
 
     def unfold(self, amount):
         """Slide the window along its path. Keeps to where the top panel allows."""
-        area = QApplication.primaryScreen().availableGeometry()
-        center = QPointF(area.center())
+        center = QPointF(self.area.center())
         start = self.origin() or center
         middle = start + (center - start) * min(amount, 1)
         corner = middle - QPointF(self.width() / 2, self.height() / 2)
-        x, y = round(corner.x()), max(round(corner.y()), area.top())
+        x, y = round(corner.x()), max(round(corner.y()), self.area.top())
         self.shift = QPointF(0, corner.y() - y)
         self.move(x, y)
         self.update()
@@ -639,9 +660,9 @@ class Panel(QWidget):
         self.job.finished.connect(self.helper_done)
         self.job.errorOccurred.connect(self.helper_failed)
         script = str(INSTALLED if INSTALLED.exists() else HERE / "battery_limit.py")
-        line = ["pkexec", "/usr/bin/python3", "-I", script, command]
+        line = ["pkexec", system_python(), "-I", script, command]
         if command == "status" and battery_limit.method() == "standard":
-            line = ["/usr/bin/python3", "-I", str(HERE / "battery_limit.py"), command]
+            line = [sys.executable, "-I", str(HERE / "battery_limit.py"), command]
         self.job.start(line[0], line[1:])
 
     def set_busy(self, busy):
@@ -740,6 +761,6 @@ class Panel(QWidget):
             AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
             AUTOSTART.write_text(
                 "[Desktop Entry]\nType=Application\nName=Battery Buddy\n"
-                f'Exec="{LAUNCHER}"\n')
+                f'Exec="{launcher()}"\n')
         else:
             AUTOSTART.unlink(missing_ok=True)

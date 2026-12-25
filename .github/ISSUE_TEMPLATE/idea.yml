@@ -1,0 +1,11 @@
+name: Idea
+description: A new outfit, trick or anything else
+title: "[Idea] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Volt to do or wear?
+    validations:
+      required: true

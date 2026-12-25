@@ -1,0 +1,79 @@
+name: Laptop report
+description: Tell us how Volt does on your laptop, whether it worked or not
+title: "[Laptop] "
+body:
+  - type: markdown
+    attributes:
+      value: Thank you! Reports like this are how we find out which laptops and desktops work.
+  - type: input
+    id: laptop
+    attributes:
+      label: Laptop
+      placeholder: ThinkPad X1 Carbon Gen 10
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Volt's version, and how you installed him
+      placeholder: 2.1.0, from the .deb
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Paste what this prints. It only reads information, and leaves out serial numbers and your name.
+        - Installed the .deb or used pipx: `volt-battery-diagnose`
+        - Used install.sh: `python3 ~/.local/share/volt/battery_limit.py diagnose`
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: buddy
+    attributes:
+      label: How does Volt himself do?
+      description: Does he walk around, sit on your windows and open his panel when you click him?
+      options:
+        - Everything works
+        - Some things don't work
+        - He doesn't start
+    validations:
+      required: true
+  - type: dropdown
+    id: limit
+    attributes:
+      label: Did charging stop at the limit?
+      description: |
+        Pick a limit in Volt's panel, then let the battery charge up to it while plugged in.
+        If it was already above the limit, wait until it drops below first.
+      options:
+        - Yes, it stopped at the limit
+        - No, it kept charging
+        - Volt showed an error
+        - Volt doesn't offer a limit on this laptop
+        - I didn't try
+    validations:
+      required: true
+  - type: input
+    id: limits
+    attributes:
+      label: Which limits did you try?
+      placeholder: 80% worked, 70% gave an error
+  - type: dropdown
+    id: restart
+    attributes:
+      label: Was the limit still set after a restart?
+      options:
+        - Yes, without the startup service
+        - Yes, with the startup service
+        - "No"
+        - I didn't try
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?
+      description: Error messages, odd behavior or pictures.

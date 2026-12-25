@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "volt-battery-buddy"
+version = "2.1.0"
+description = "A battery companion for Linux desktops"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["PyQt6"]
+
+[project.scripts]
+volt-battery-buddy = "buddy:main"
+volt-battery-diagnose = "battery_limit:diagnose_main"
+
+[tool.setuptools]
+py-modules = [
+    "battery",
+    "battery_limit",
+    "buddy",
+    "desktop",
+    "menu",
+    "mind",
+    "outfits",
+    "panel",
+    "prop",
+    "rig",
+    "senses",
+    "system",
+]
+
+[tool.setuptools.data-files]
+"share/applications" = ["packaging/volt.desktop"]
+"share/icons/hicolor/512x512/apps" = ["volt.png"]
+"share/volt-battery-buddy" = [
+    "battery_limit.py",
+    "install_service.sh",
+    "volt-charge-limit.service",
+]

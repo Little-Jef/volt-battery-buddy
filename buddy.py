@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
 import outfits
-from desktop import Desktop
+from desktop import FLOATING, Desktop, monitor_at, monitors
 from menu import Item, Menu
 from mind import Mind
 from panel import Panel
@@ -75,9 +75,7 @@ REACTIONS = {"usb": (5, 30), "gadget": (5, 30), "offline": (4, 30), "online": (4
 
 class Buddy(QWidget):
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, FLOATING)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Volt")
@@ -150,6 +148,7 @@ class Buddy(QWidget):
         self.last_push = 0.0       # when something last gave him a jolt
         self.away = 0.0            # seconds since you last touched the computer
 
+        self.feet = QPointF(QApplication.primaryScreen().geometry().center())
         self.perch = self.floor()
         self.feet = QPointF(self.perch.right, self.perch.y)
         if self.settings.get("stay") and self.settings.get("feet"):
@@ -203,23 +202,45 @@ class Buddy(QWidget):
         return self.feet - QPointF(0, height * self.scale)
 
     # --- places to stand ------------------------------------------------
-    def area(self):
-        return QApplication.primaryScreen().availableGeometry()
+    def area(self, feet=None):
+        """The monitor he's on, or would be on with his feet at this spot."""
+        return monitor_at((self.feet if feet is None else feet) - QPointF(0, 75 * self.scale))
 
-    def floor(self):
-        a = self.area()
+    def reach(self, feet):
+        """How far left and right he can go from here, crossing onto monitors beside this one."""
+        a = self.area(feet)
+        left, right = a.left(), a.right()
+        beside = [m for m in monitors()
+                  if m.top() + 120 * self.scale <= feet.y() <= m.bottom() + 1]
+        for m in sorted(beside, key=lambda m: m.left()):
+            if m.left() <= right + 1:
+                right = max(right, m.right())
+        for m in sorted(beside, key=lambda m: m.right(), reverse=True):
+            if m.right() >= left - 1:
+                left = min(left, m.left())
+        return left, right
+
+    def floor(self, area=None):
+        a = area or self.area()
         return Perch(None, a.left() + self.half, a.right() - self.half, a.bottom() + 1, 0)
 
     def on_screen(self, spot):
-        a = self.area()
-        return QPointF(clamp(spot.x(), a.left() + self.half, a.right() - self.half),
-                       clamp(spot.y(), a.top() + self.headroom - 20, a.bottom() + 1))
+        a = self.area(spot)
+        y = clamp(spot.y(), a.top() + self.headroom - 20, a.bottom() + 1)
+        left, right = self.reach(QPointF(spot.x(), y))
+        return QPointF(clamp(spot.x(), left + self.half, right - self.half), y)
+
+    @staticmethod
+    def monitor_of(window):
+        """The monitor with the middle of this window's title bar."""
+        return monitor_at(QPointF(window.x + window.width / 2, window.y + 20))
 
     def perch_on(self, window):
         """The top edge of a window, or None if Volt doesn't fit there."""
-        a = self.area()
-        left = max(window.x, a.left()) + self.half
-        right = min(window.x + window.width, a.right()) - self.half
+        a = self.monitor_of(window)
+        left, right = self.reach(QPointF(window.x + window.width / 2, window.y))
+        left = max(window.x, left) + self.half
+        right = min(window.x + window.width, right) - self.half
         fits = (window.kind == "normal" and not window.maximized and not window.fullscreen
                 and a.top() + self.headroom <= window.y <= a.bottom() - 20 and right - left >= 20)
         return Perch(window.id, left, right, window.y, window.x) if fits else None
@@ -275,6 +296,12 @@ class Buddy(QWidget):
         self.go("crouch")
         if not crouch:
             self.take_off()
+
+    def fly_back(self, crouch=False):
+        """Return to his window, or land on whichever monitor he's ended up on."""
+        if self.perch.window is None:
+            self.perch = self.floor()
+        self.launch(crouch=crouch)
 
     def take_off(self):
         gap = self.landing_spot() - self.feet
@@ -511,7 +538,7 @@ class Buddy(QWidget):
 
     def step_chase(self, dt):
         if self.panel.opened or self.clock > self.chase_until:
-            self.launch(crouch=False)
+            self.fly_back()
             return
         still = self.clock - self.cursor_moved
         if self.caught is None and still > 1.3 and self.clock - self.since > 2:
@@ -520,7 +547,7 @@ class Buddy(QWidget):
             self.rig.burst("heart", 3, y=-95)
             self.chase_until = self.clock + 1.8
         gap = (84 if self.caught else 135) * self.scale
-        area = self.area()
+        area = monitor_at(self.cursor)
         if self.cursor.x() + self.chase_side * gap > area.right() - self.half:
             self.chase_side = -1
         elif self.cursor.x() + self.chase_side * gap < area.left() + self.half:
@@ -557,7 +584,7 @@ class Buddy(QWidget):
     def step_hunt(self, dt):
         if not self.bug.isVisible() or self.bug.held or self.clock - self.since > 8:
             self.bug.alone = 0.0
-            self.launch(crouch=False)
+            self.fly_back()
             return
         self.steer(self.bug.spot + QPointF(0, 62 * self.scale), dt, 700)
 
@@ -862,6 +889,8 @@ class Buddy(QWidget):
                 if hide:
                     self.stick.hide()
                     self.bug.hide()
+        if self.settings.get("stay") and self.state in ("stand", "sleep"):
+            self.feet = self.on_screen(self.feet)  # his monitor may have been unplugged
         self.away = self.desktop.idle_seconds()
         sleepy = self.away > (NAP_AT_NIGHT if self.night else SLEEP_AFTER)
         resting = self.state == "stand" and self.act in (None, *FIDGETS)
@@ -877,19 +906,21 @@ class Buddy(QWidget):
             return
         if window and window.kind == "other":  # a dialog or menu: stay put
             return
-        wanted = (self.perch_on(window) if window and window.kind == "normal" else None)
-        wanted = wanted or self.floor()
-        if wanted.window == self.perch.window:
-            if wanted.window is None and wanted != self.perch:  # the screen changed size
-                self.perch = wanted
-                self.launch()
+        if window and window.kind == "normal":
+            wanted = self.perch_on(window) or self.floor(self.monitor_of(window))
+        else:
+            wanted = self.floor()
+        if wanted == self.perch or wanted.window is not None and wanted.window == self.perch.window:
             return
-        if self.candidate != wanted.window or self.candidate_since is None:
-            self.candidate, self.candidate_since = wanted.window, self.clock
+        goal = wanted if wanted.window is None else wanted.window  # each monitor has its own floor
+        if self.candidate != goal or self.candidate_since is None:
+            self.candidate, self.candidate_since = goal, self.clock
         elif self.clock - self.candidate_since > 0.6:  # don't flit about during Alt+Tab
             self.candidate_since = None
             self.perch = wanted
-            self.launch()
+            far = wanted.window is None and not wanted.left <= self.feet.x() <= wanted.right
+            # On another monitor, come right in instead of stopping at its edge.
+            self.launch(x=random.uniform(wanted.left, wanted.right) if far else None)
 
     def ride(self, dt):
         """Stay on a window while it moves. Returns False if he comes off."""
@@ -1114,7 +1145,8 @@ class Buddy(QWidget):
         v.setY(v.y() + GRAVITY * dt)
         v *= math.exp(-0.35 * dt)
         self.feet += v * dt
-        left, right, bottom = a.left() + 45 * self.scale, a.right() - 45 * self.scale, a.bottom() + 1
+        left, right = self.reach(self.feet)
+        left, right, bottom = left + 45 * self.scale, right - 45 * self.scale, a.bottom() + 1
         if not left <= self.feet.x() <= right:
             self.feet.setX(clamp(self.feet.x(), left, right))
             v.setX(-v.x() * 0.55)
@@ -1140,7 +1172,7 @@ class Buddy(QWidget):
         elif age > 0.75 and self.bounces == 0 and bottom - self.feet.y() > 260:
             self.unwind()  # high enough to catch himself
             self.rig.kick(spread=10, squash=2)
-            self.launch(crouch=False)
+            self.fly_back()
             return
         self.velocity = v
 
@@ -1154,7 +1186,7 @@ class Buddy(QWidget):
             if self.settings.get("stay"):
                 self.settle()
             else:
-                self.launch()
+                self.fly_back(crouch=True)
 
     def step_sleep(self, dt):
         if not self.ride(dt):
@@ -1549,7 +1581,7 @@ class Buddy(QWidget):
         elif self.settings.get("stay"):
             self.settle()
         else:
-            self.launch(crouch=False)
+            self.fly_back()
 
     def throw_speed(self):
         now = time.monotonic()
@@ -1638,8 +1670,8 @@ class Buddy(QWidget):
     def come_out(self):
         self.perch = self.floor()
         if self.settings.get("stay") and self.settings.get("feet"):
-            x, y = self.settings["feet"]
-            self.perch = Perch(None, x, x, y, 0)
+            spot = self.on_screen(QPointF(*self.settings["feet"]))
+            self.perch = Perch(None, spot.x(), spot.x(), spot.y(), 0)
         self.say("I'm back!", 2.5)
         self.launch(crouch=False)
         self.rig.burst("spark", 14)
@@ -1663,7 +1695,15 @@ class Buddy(QWidget):
             self.launch()
 
 
+def use_x11():
+    """Wayland doesn't let programs place their own windows, so there he runs through XWayland."""
+    chosen = os.environ.get("QT_QPA_PLATFORM", "")
+    if os.environ.get("DISPLAY") and (not chosen or chosen.startswith("wayland")):
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+
+
 def main():
+    use_x11()
     app = QApplication(sys.argv)
     app.setApplicationName("battery-buddy")
     app.setQuitOnLastWindowClosed(False)

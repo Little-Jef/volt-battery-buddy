@@ -34,33 +34,124 @@ if [ "$1" = remove ]; then
     exit 0
 fi
 
-missing=$(/usr/bin/python3 - <<'PYTHON'
+python=/usr/bin/python3  # the one your distribution installs PyQt6 for, as in start.sh
+[ -x "$python" ] || python=$(command -v python3 2>/dev/null || true)
+[ -n "$python" ] || { echo "Volt needs a working Python 3 interpreter."; exit 1; }
+missing=$("$python" - <<'PYTHON'
 import ctypes
+import os
 import shutil
-missing = []
+from pathlib import Path
+
+required = []
+optional = []
 try:
     from PyQt6 import QtDBus, QtWidgets  # noqa: F401
-except ImportError:
-    missing.append("PyQt6")
+except (ImportError, OSError):
+    required.append("PyQt6")
 for library in ("libX11.so.6", "libXss.so.1", "libXext.so.6"):
     try:
         ctypes.CDLL(library)
     except OSError:
-        missing.append(library)
-missing += [tool for tool in ("gdbus", "pkexec") if not shutil.which(tool)]
-print(" ".join(missing))
+        required.append(library)
+if (os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY")
+        and not shutil.which("Xwayland")):
+    required.append("Xwayland")
+optional.extend(tool for tool in ("gdbus", "upower", "pkexec") if not shutil.which(tool))
+
+release = {}
+try:
+    for line in Path("/etc/os-release").read_text().splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            release[key] = value.strip().strip('"').strip("'")
+except OSError:
+    pass
+ids = {release.get("ID", "").lower(), *release.get("ID_LIKE", "").lower().split()}
+if ids & {"debian", "ubuntu", "linuxmint", "kali"}:
+    family = "debian"
+    packages = {
+        "PyQt6": "python3-pyqt6", "libX11.so.6": "libx11-6",
+        "libXss.so.1": "libxss1", "libXext.so.6": "libxext6",
+        "Xwayland": "xwayland",
+        "gdbus": "libglib2.0-bin", "upower": "upower", "pkexec": "pkexec",
+    }
+elif ids & {"fedora", "rhel", "centos"}:
+    family = "fedora"
+    packages = {
+        "PyQt6": "python3-pyqt6", "libX11.so.6": "libX11",
+        "libXss.so.1": "libXScrnSaver", "libXext.so.6": "libXext",
+        "Xwayland": "xorg-x11-server-Xwayland",
+        "gdbus": "glib2", "upower": "upower", "pkexec": "polkit",
+    }
+elif ids & {"arch", "manjaro", "endeavouros"}:
+    family = "arch"
+    packages = {
+        "PyQt6": "python-pyqt6", "libX11.so.6": "libx11",
+        "libXss.so.1": "libxss", "libXext.so.6": "libxext",
+        "Xwayland": "xorg-xwayland",
+        "gdbus": "glib2", "upower": "upower", "pkexec": "polkit",
+    }
+else:
+    family, packages = "other", {}
+
+print("required=" + " ".join(required))
+print("optional=" + " ".join(optional))
+print("family=" + family)
+print("required_packages=" + " ".join(dict.fromkeys(packages[item] for item in required
+                                                      if item in packages)))
+print("optional_packages=" + " ".join(dict.fromkeys(packages[item] for item in optional
+                                                      if item in packages)))
 PYTHON
-) || { echo "Volt needs Python 3 at /usr/bin/python3."; exit 1; }
-if [ -n "$missing" ]; then
-    echo "Volt still needs: $missing"
-    echo "Install them, then run this again:"
-    echo "  Debian, Ubuntu, Kali, Mint:"
-    echo "    sudo apt install python3-pyqt6 libxss1 libxext6 libglib2.0-bin pkexec upower"
-    echo "  Fedora:"
-    echo "    sudo dnf install python3-pyqt6 libXScrnSaver libXext glib2 polkit upower"
-    echo "  Arch:"
-    echo "    sudo pacman -S python-pyqt6 libxss libxext glib2 polkit upower"
+) || { echo "Could not check dependencies using $python."; exit 1; }
+required=$(printf '%s\n' "$missing" | sed -n 's/^required=//p')
+optional=$(printf '%s\n' "$missing" | sed -n 's/^optional=//p')
+family=$(printf '%s\n' "$missing" | sed -n 's/^family=//p')
+required_packages=$(printf '%s\n' "$missing" | sed -n 's/^required_packages=//p')
+optional_packages=$(printf '%s\n' "$missing" | sed -n 's/^optional_packages=//p')
+case "$family" in
+    debian) package_command="sudo apt install" ;;
+    fedora) package_command="sudo dnf install" ;;
+    arch) package_command="sudo pacman -S" ;;
+    *) package_command="" ;;
+esac
+if [ -n "$required" ]; then
+    echo "Missing required dependencies: $required"
+    case "$family $required" in
+        debian*PyQt6*)
+            if ! apt-cache show python3-pyqt6 >/dev/null 2>&1; then
+                echo "This system doesn't offer PyQt6 as a package (Ubuntu 22.04 and Mint 21 don't)."
+                echo "Install Volt with pipx instead:"
+                echo "    sudo apt install pipx python3-venv libxss1 libegl1 libxkbcommon-x11-0 \\"
+                echo "        libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0"
+                echo "    pipx install \"$here\" && pipx ensurepath"
+                echo "Then open a new terminal and run: volt-battery-buddy"
+                exit 1
+            fi ;;
+    esac
+    if [ -n "$required_packages" ] && [ -n "$package_command" ]; then
+        echo "Install them with: $package_command $required_packages"
+    else
+        echo "Install them with the package manager of your distribution."
+    fi
+    if [ -n "$optional" ]; then
+        echo "Optional features also need: $optional"
+        [ -z "$optional_packages" ] || [ -z "$package_command" ] \
+            || echo "For those features: $package_command $optional_packages"
+    fi
     exit 1
+fi
+if [ -n "$optional" ]; then
+    echo "Volt can run, but some integrations are unavailable: $optional"
+    case " $optional " in
+        *" gdbus "*|*" upower "*) echo "Battery history needs gdbus and the UPower service." ;;
+    esac
+    case " $optional " in
+        *" pkexec "*) echo "Changing the charge limit from Volt needs pkexec and PolicyKit." ;;
+    esac
+    if [ -n "$optional_packages" ] && [ -n "$package_command" ]; then
+        echo "Install optional integrations with: $package_command $optional_packages"
+    fi
 fi
 
 if [ "$here" != "$app" ]; then

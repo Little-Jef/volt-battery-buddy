@@ -89,6 +89,37 @@ class ReplyTest(unittest.TestCase):
 
 
 
+class DiagnoseTest(unittest.TestCase):
+    def test_diagnose_is_read_only_and_reports_available_battery_data(self):
+        power = Path(tempfile.mkdtemp())
+        bat = power / "BAT0"
+        bat.mkdir()
+        (bat / "type").write_text("Battery")
+        (bat / "scope").write_text("System")
+        (bat / "capacity").write_text("72")
+        (bat / "status").write_text("Charging")
+        (bat / "charge_control_end_threshold").write_text("80")
+        dmi = Path(tempfile.mkdtemp())
+        for name, text in (("sys_vendor", "LENOVO"), ("product_name", "21CBCTO1WW"),
+                           ("product_version", "ThinkPad X1"), ("product_family", "ThinkPad X1"),
+                           ("product_serial", "SECRET")):
+            (dmi / name).write_text(text)
+
+        out = io.StringIO()
+        with mock.patch.object(limit, "POWER", power), \
+                mock.patch.object(limit, "DMI", dmi), \
+                contextlib.redirect_stdout(out):
+            limit.diagnose()
+
+        report = out.getvalue()
+        self.assertIn("Volt hardware diagnostics", report)
+        self.assertIn("Battery: BAT0", report)
+        self.assertIn("charge_control_end_threshold: 80", report)
+        self.assertIn("Options: 100, 80, 70", report)
+        self.assertIn("Laptop: LENOVO / 21CBCTO1WW / ThinkPad X1\n", report)
+        self.assertNotIn("SECRET", report)
+
+
 class StandardTest(unittest.TestCase):
     """Laptops with Linux's own charge limit files, made up in a temporary folder."""
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Set the battery charge limit.
 
-Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto | restore
+Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto | restore | diagnose
 
 Two ways of doing it, picked automatically:
 
@@ -30,6 +30,7 @@ ERRORS = {0x80: "not supported", 0x83: "invalid value", 0x84: "write protected"}
 
 CALL = Path("/proc/acpi/call")
 POWER = Path("/sys/class/power_supply")
+DMI = Path("/sys/class/dmi/id")
 END, START = "charge_control_end_threshold", "charge_control_start_threshold"
 SAVED = Path("/etc/volt-charge-limit")  # exists only when the startup service is installed
 
@@ -50,7 +51,7 @@ def batteries():
 
 def method():
     """How this laptop's limit can be set: "dynabook", "standard" or None."""
-    if read_text(Path("/sys/class/dmi/id/product_name")) == SUPPORTED_MODEL:
+    if read_text(DMI / "product_name") == SUPPORTED_MODEL:
         return "dynabook"
     return "standard" if any((b / END).exists() for b in batteries()) else None
 
@@ -127,10 +128,54 @@ def saved_choice():
     return choice
 
 
+def diagnose():
+    """Print read-only system and battery capability information."""
+    distro = {}
+    os_release = Path("/etc/os-release")
+    if os_release.exists():
+        for line in read_text(os_release).splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                distro[key] = value.strip('"')
+
+    print("Volt hardware diagnostics")
+    print("Distribution:", distro.get("PRETTY_NAME") or distro.get("NAME") or "Unknown")
+    print("Desktop session:", os.environ.get("XDG_CURRENT_DESKTOP")
+          or os.environ.get("XDG_SESSION_DESKTOP")
+          or os.environ.get("DESKTOP_SESSION") or "Unknown")
+    print("Session type:", os.environ.get("XDG_SESSION_TYPE") or "Unknown")
+    print("Qt platform:", os.environ.get("QT_QPA_PLATFORM") or "Auto")
+    print("Charge method:", method() or "none")
+    # Lenovo puts the name people know in product_version, and a code in product_name.
+    names = (read_text(DMI / name) for name in
+             ("sys_vendor", "product_name", "product_version", "product_family"))
+    print("Laptop:", " / ".join(dict.fromkeys(filter(None, names))) or "Unknown")
+
+    found = batteries()
+    if not found:
+        print("Batteries: none")
+    for battery in found:
+        print(f"Battery: {battery.name}")
+        for name in ("capacity", "status", "charge_control_start_threshold",
+                     "charge_control_end_threshold", "charge_types",
+                     "charge_full", "charge_full_design", "energy_full", "energy_full_design"):
+            value = read_text(battery / name)
+            if value:
+                print(f"  {name}: {value}")
+    print("Options:", ", ".join(options()) or "none")
+
+
+def diagnose_main():
+    diagnose()
+
+
 def main():
     command = sys.argv[1].lower().rstrip("%") if len(sys.argv) == 2 else ""
-    if command not in ("status", "restore") and command not in MODES:
+    if command not in ("status", "restore", "diagnose") and command not in MODES:
         sys.exit(__doc__)
+    if command == "diagnose":
+        diagnose()
+        return
     how = method()
     if how is None:
         sys.exit("This laptop doesn't offer a charge limit that Volt knows how to set.")

@@ -6,7 +6,7 @@ After=systemd-modules-load.service suspend.target hibernate.target hybrid-sleep.
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /usr/local/lib/volt/battery_limit.py restore
+ExecStart=/usr/bin/env python3 -I /usr/local/lib/volt/battery_limit.py restore
 TimeoutStartSec=30
 ProtectHome=yes
 ProtectSystem=strict
