@@ -1,6 +1,6 @@
-"""System events Volt can notice: Wi-Fi, USB drives, and how hot the processor is.
+"""System events Volt can notice: Wi-Fi, USB drives, the charger, the lock screen, and heat.
 
-The system announces network and drive changes, so nothing here has to keep checking.
+The system announces all of these except heat, so nothing here has to keep checking.
 """
 from pathlib import Path
 
@@ -29,6 +29,8 @@ class Senses(QObject):
     drive_added = pyqtSignal(str)
     drive_named = pyqtSignal(str)
     drive_removed = pyqtSignal()
+    power_changed = pyqtSignal()
+    locked = pyqtSignal(bool)
 
     def __init__(self, bus=None):
         super().__init__()
@@ -38,6 +40,11 @@ class Senses(QObject):
         state = self.get(NETWORK[0], NETWORK[1], NETWORK[2], "State")
         self.online = state is None or state >= CONNECTED
         self.bus.connect(*NETWORK, "StateChanged", self.network_message)
+        self.bus.connect("org.freedesktop.UPower", "/org/freedesktop/UPower",
+                         "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                         self.power_message)
+        self.session = QDBusConnection.sessionBus()
+        self.session.connect("", "", "org.xfce.ScreenSaver", "ActiveChanged", self.lock_message)
         self.bus.connect(*DISKS, "InterfacesAdded", self.disk_added_message)
         self.bus.connect(*DISKS, "InterfacesRemoved", self.disk_removed_message)
 
@@ -56,6 +63,14 @@ class Senses(QObject):
         if online != self.online:
             self.online = online
             self.online_changed.emit(online)
+
+    @pyqtSlot(QDBusMessage)
+    def power_message(self, _message):
+        self.power_changed.emit()
+
+    @pyqtSlot(QDBusMessage)
+    def lock_message(self, message):
+        self.locked.emit(bool(message.arguments()[0]))
 
     @pyqtSlot(QDBusMessage)
     def disk_added_message(self, message):

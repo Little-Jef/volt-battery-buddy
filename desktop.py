@@ -65,6 +65,8 @@ class Desktop:
         self._idle = _function(xss, "XScreenSaverQueryInfo", integer, ptr, ulong, c.POINTER(_Idle))
         self._shape = _function(xext, "XShapeCombineRectangles", None, ptr, ulong, integer,
                                 integer, integer, c.POINTER(_Rect), integer, integer, integer)
+        self._power = _function(xext, "DPMSInfo", integer, ptr, c.POINTER(c.c_ushort),
+                                c.POINTER(c.c_ubyte))
         self.atoms = {}
         self.known = set(self.numbers(self.root, "_NET_CLIENT_LIST"))
 
@@ -137,6 +139,11 @@ class Desktop:
         if not self._idle(self.display, self.root, c.byref(info)):
             return 0
         return info.idle / 1000
+
+    def screen_off(self):
+        level, enabled = c.c_ushort(), c.c_ubyte()
+        return bool(self._power(self.display, c.byref(level), c.byref(enabled))
+                    and enabled.value and level.value)
 
     def catch_clicks_in(self, window, rects):
         """Let clicks through a window everywhere except these (x, y, width, height) boxes."""

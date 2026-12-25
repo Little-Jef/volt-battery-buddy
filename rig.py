@@ -6,8 +6,8 @@ Positions are measured from the point between Volt's feet; up is negative.
 """
 import math
 import random
+from functools import lru_cache
 
-import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen,
                          QPixmap, QPolygonF, QRadialGradient)
@@ -36,11 +36,10 @@ SPRINGS = {
     "curve": (0.6, 200, 20), "gape": (0, 240, 22), "blush": (0.2, 60, 15), "joy": (0, 220, 26),
 }
 
-STIFFNESS = np.array([v[1] for v in SPRINGS.values()], float)
-DAMPING = np.array([v[2] for v in SPRINGS.values()], float)
 # Slower than this counts as still. Angles can creep faster unnoticed than sizes can.
-STILL = np.array([{"lean": 9, "spin": 9, "tilt": 9, "ear_l": 12, "ear_r": 12, "swing": 9, "hop": 6,
-                   "nod": 6, "brow": 12, "brow_y": 6}.get(name, 0.25) for name in SPRINGS])
+STILL = dict.fromkeys(SPRINGS, 0.25)
+STILL.update({"lean": 9, "spin": 9, "tilt": 9, "ear_l": 12, "ear_r": 12, "swing": 9, "hop": 6,
+              "nod": 6, "brow": 12, "brow_y": 6})
 
 # eyes open, pupil size, brow angle, brow height, smile, mouth open, blush, happy-closed eyes
 MOODS = {
@@ -65,6 +64,23 @@ ORANGE, RED, WHITE = QColor("#ffb86c"), QColor("#ff5555"), QColor("#f8f8f2")
 NO_PEN = Qt.PenStyle.NoPen
 CANVAS, ANCHOR = 290, QPointF(145, 205)  # canvas size, and where his feet are on it
 MIDDLE = -60  # height of the point he spins around
+
+
+@lru_cache(maxsize=16)
+def spring_factors(milliseconds):
+    """How every spring changes over a time step.
+
+    This is the exact solution for a damped spring, so any step length is stable
+    and one multiplication per spring is enough.
+    """
+    t, factors = milliseconds / 1000, {}
+    for name, (_start, stiffness, damping) in SPRINGS.items():
+        a = damping / 2
+        w = math.sqrt(stiffness - a * a)  # all of these springs wobble, so this is positive
+        e, c, s = math.exp(-a * t), math.cos(w * t), math.sin(w * t)
+        factors[name] = (e * (c + a / w * s), e * s / w,
+                         -e * stiffness / w * s, e * (c - a / w * s))
+    return factors
 
 
 def round_pen(color, width):
@@ -107,6 +123,8 @@ class Rig:
         self.moving = False
         self.pictures = None  # body and sign, kept while he's standing still
         self.pictures_of = None
+        self.wings = {}       # wing pictures by pose, since the same poses come round again
+        self.sign, self.sign_of = None, None
 
     # --- controls -------------------------------------------------------
     def aim(self, **targets):
@@ -167,19 +185,21 @@ class Rig:
         self.clock += dt
         self.flap = (self.flap + dt * self.flap_rate) % 1
         self.shake = max(self.shake - dt, 0)
-        value, speed, target = (np.array([d[name] for name in SPRINGS])
-                                for d in (self.value, self.speed, self.target))
-        settled = not speed.any() and not (target - value).any()
-        slices = 0 if settled else math.ceil(dt / 0.009)  # small, to keep stiff springs stable
-        h = dt / max(slices, 1)
-        for _ in range(slices):
-            speed += ((target - value) * STIFFNESS - speed * DAMPING) * h
-            value += speed * h
-        rest = (np.abs(speed) < STILL * 0.02) & (np.abs(target - value) < STILL * 0.004)
-        value[rest], speed[rest] = target[rest], 0
-        self.value = dict(zip(SPRINGS, value.tolist()))
-        self.speed = dict(zip(SPRINGS, speed.tolist()))
-        self.moving = bool((np.abs(speed) > STILL).any())
+        value, speed, moving = self.value, self.speed, False
+        factors = spring_factors(max(round(dt * 1000), 1))
+        for name, target in self.target.items():
+            gap, v = value[name] - target, speed[name]
+            if gap == 0 and v == 0:
+                continue
+            keep, push, pull, slow = factors[name]
+            gap, v = keep * gap + push * v, pull * gap + slow * v
+            still = STILL[name]
+            if abs(v) < still * 0.02 and abs(gap) < still * 0.004:
+                gap = v = 0.0
+            elif abs(v) > still:
+                moving = True
+            value[name], speed[name] = target + gap, v
+        self.moving = moving
         follow = 1 - math.exp(-dt * 14)
         self.gaze += (self.look - self.gaze) * follow
         if self.clock >= self.blink_at:
@@ -224,10 +244,17 @@ class Rig:
             self.paint_still(p, v, breath)
         self.paint_particles(p, behind=False)
 
+    def compact(self):
+        """Whether he fits in the middle of the canvas, with wings folded and nothing flying off."""
+        v = self.value
+        return (v["spread"] < 0.12 and v["power"] < 0.05 and v["glow"] < 0.03 and v["fan"] < 0.02
+                and v["plug"] < 0.03 and abs(v["spin"]) < 3 and abs(v["lean"]) < 9
+                and not self.particles)
+
     def paint_still(self, p, v, breath):
         """Standing still, he only breathes, so stretch a saved picture instead of redrawing."""
         looks = (self.page, self.asleep, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
-                 *(round(x, 1 if still > 1 else 2) for x, still in zip(v.values(), STILL)))
+                 *(round(x, 1 if still > 1 else 2) for x, still in zip(v.values(), STILL.values())))
         if looks != self.pictures_of:
             self.pictures_of, self.pictures = looks, []
             for part in ("body", "sign"):
@@ -339,8 +366,28 @@ class Rig:
         hand = -72 + 82 * spread + late * 58 + rest
         upper += (24 - upper) * fan
         hand += (84 + 24 * math.sin(self.clock * 15) - hand) * fan
+        fine = 5 if v["power"] > 0.3 or fan > 0.5 else 1  # a fast wing hides coarse steps
+        pose = (round(upper / fine) * fine, round(hand / fine) * fine, round(spread, 1))
+        picture = self.wings.get(pose)
+        if picture is None:
+            if len(self.wings) > 90:
+                self.wings.clear()
+            picture = QPixmap(116, 176)
+            picture.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(picture)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(-4, 146)
+            self.draw_wing(painter, *pose)
+            painter.end()
+            self.wings[pose] = picture
         p.save()
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.scale(side, 1)
+        p.drawPixmap(4, -146, picture)
+        p.restore()
+
+    @staticmethod
+    def draw_wing(p, upper, hand, spread):
         shoulder = QPointF(18, -46)
         wrist = polar(shoulder, upper, 25 + 9 * spread)
         tip = polar(wrist, hand, 42 + 14 * spread)
@@ -373,7 +420,6 @@ class Rig:
         p.setPen(NO_PEN)
         p.setBrush(WHITE)
         p.drawEllipse(polar(wrist, 80, 3), 2, 3)
-        p.restore()
 
     def paint_feet(self, p, v):
         p.setPen(QPen(QColor("#d98f45"), 1.2))
@@ -532,6 +578,27 @@ class Rig:
         p.translate(0, -28)
         p.rotate(180 * v["hang"])
         p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
+        if self.sign_of != self.page:
+            self.sign_of = self.page
+            self.sign = QPixmap(256, 120)  # double size, so it stays sharp when tilted
+            self.sign.setDevicePixelRatio(2)
+            self.sign.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(self.sign)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(64, 30)
+            self.draw_sign(painter)
+            painter.end()
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawPixmap(QPointF(-64, -30), self.sign)
+        big, small, percent, icon = self.page
+        if small and not icon and v["glow"] > 0.2 and percent < 100:
+            x = -50 + (self.clock * 45) % max(percent, 6)  # shimmers along the bar while charging
+            p.setPen(NO_PEN)
+            p.setBrush(faded(WHITE, 0.75 * v["glow"]))
+            p.drawEllipse(QPointF(x, 20.5), 3, 2)
+        p.restore()
+
+    def draw_sign(self, p):
         p.setPen(QPen(QColor("#6272a4"), 2))
         p.setBrush(QColor("#282a36"))
         p.drawRoundedRect(QRectF(-62, -28, 124, 56), 9, 9)
@@ -550,14 +617,12 @@ class Rig:
             font.setBold(False)
             p.setFont(font)
             p.drawText(QRectF(-24, 2, width, 18), Qt.AlignmentFlag.AlignVCenter, small)
-            p.restore()
             return
         p.setPen(WHITE)
         if not small:
             font.setPixelSize(16)
             p.setFont(font)
             p.drawText(QRectF(-60, -28, 120, 56), Qt.AlignmentFlag.AlignCenter, big)
-            p.restore()
             return
         font.setPixelSize(21)
         p.setFont(font)
@@ -571,11 +636,6 @@ class Rig:
         p.drawRoundedRect(QRectF(-50, 18, 100, 5), 2.5, 2.5)
         p.setBrush(GREEN if percent > 40 else ORANGE if percent > 20 else RED)
         p.drawRoundedRect(QRectF(-50, 18, max(percent, 5), 5), 2.5, 2.5)
-        if v["glow"] > 0.2 and percent < 100:  # a shimmer runs along the bar while charging
-            x = -50 + (self.clock * 45) % max(percent, 6)
-            p.setBrush(faded(WHITE, 0.75 * v["glow"]))
-            p.drawEllipse(QPointF(x, 20.5), 3, 2)
-        p.restore()
 
     @staticmethod
     def paint_icon(p, icon):

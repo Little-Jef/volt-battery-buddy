@@ -89,6 +89,10 @@ class Buddy(QWidget):
         self.senses.drive_added.connect(lambda name: self.react("usb", name))
         self.senses.drive_named.connect(self.drive_named)
         self.senses.drive_removed.connect(self.drive_removed)
+        self.senses.power_changed.connect(self.power_changed)
+        self.senses.locked.connect(self.set_locked)
+        self.locked = self.frozen = False
+        self.cursor, self.cursor_moved = QPointF(), -99.0
         self.next_act, self.next_walk = 3.0, 8.0
         self.next_watch = self.next_sense = 0.0
         self.velocity = QPointF()
@@ -336,6 +340,14 @@ class Buddy(QWidget):
         self.rig.kick(ear_l=260, ear_r=-260, squash=1.5)
         self.do("ping", 1.8)
 
+    def power_changed(self):
+        self.next_sense = 0.0  # look at the battery straight away
+
+    def set_locked(self, locked):
+        self.locked = locked
+        if not locked:
+            self.timer.setInterval(16)
+
     def network_changed(self, online):
         if online:
             self.lost_at = None
@@ -458,17 +470,31 @@ class Buddy(QWidget):
     def tick(self):
         now = time.monotonic()
         dt, self.last_tick = min(now - self.last_tick, 0.25), now
+        self.frozen = self.locked or self.desktop.screen_off()
+        if self.frozen:  # nobody can see him, so do nothing at all
+            self.timer.setInterval(1500)
+            return
         self.step(max(dt, 0.001))
         pace = self.pace()
         if self.timer.interval() != pace:
+            # Relaxed timing lets the processor group wake-ups together and rest longer.
+            self.timer.setTimerType(Qt.TimerType.PreciseTimer if pace < 50
+                                    else Qt.TimerType.CoarseTimer)
             self.timer.setInterval(pace)
         if self.isVisible():
-            still = self.state in ("stand", "sleep") and not self.rig.busy()
-            if still and self.was_still:
-                self.update(QRect(68, 10, 154, 204))  # just Volt, not the empty space around him
+            box = None
+            if self.state == "sleep":
+                box = QRect(-77, -195, 186, 204)
+            elif self.state == "hang" and not self.rig.busy():
+                box = QRect(-77, -122, 186, 186)
+            elif self.state in ("stand", "walk") and self.rig.compact():
+                box = QRect(-92, -205, 184, 214)
+            if box and self.was_still:  # just Volt, not the empty space around him
+                offset = self.feet - QPointF(self.pos())
+                self.update(box.translated(round(offset.x()), round(offset.y())))
             else:
                 self.update()
-            self.was_still = still
+            self.was_still = box is not None
 
     def pace(self):
         """Milliseconds between frames. Slower when little is moving, to save battery."""
@@ -483,17 +509,17 @@ class Buddy(QWidget):
         if self.clock - self.last_push < 0.7:  # just clicked, landed or startled
             return 16
         if self.state in ("sleep", "hang"):
-            return 200
+            return 250
         if self.rig.busy() or self.act or self.clock < self.petted_until:
             return 33
-        if self.cursor_distance < 260:
+        if self.cursor_distance < 260 and self.clock - self.cursor_moved < 0.6:
             return 50
         return 130 if self.away < 30 else 250
 
     def step(self, dt):
         self.clock += dt
         if self.clock >= self.next_sense:
-            self.next_sense = self.clock + 1
+            self.next_sense = self.clock + (1 if self.panel.opened else 5)
             self.sense()
         if self.clock >= self.next_watch:
             self.next_watch = self.clock + (1.0 if self.state in ("sleep", "hang") else 0.5)
@@ -673,7 +699,10 @@ class Buddy(QWidget):
         mood = "worried" if low or self.offline or self.hot else "drowsy" if self.night else "calm"
         rig.flap_rate = 3.0
 
-        cursor = QPointF(QCursor.pos()) - (self.feet - QPointF(0, 75))
+        spot = QPointF(QCursor.pos())
+        if spot != self.cursor:
+            self.cursor, self.cursor_moved = spot, self.clock
+        cursor = spot - (self.feet - QPointF(0, 75))
         distance = max(math.hypot(cursor.x(), cursor.y()), 1)
         self.cursor_distance = distance
         rig.look = cursor / distance * min(distance / 90, 1)

@@ -43,6 +43,9 @@ class PretendDesktop:
     def catch_clicks_in(self, *_):
         pass
 
+    def screen_off(self):
+        return False
+
     def new_popup(self):
         popup, self.popup = self.popup, None
         return popup
@@ -53,6 +56,8 @@ class PretendSenses(QObject):
     drive_added = pyqtSignal(str)
     drive_named = pyqtSignal(str)
     drive_removed = pyqtSignal()
+    power_changed = pyqtSignal()
+    locked = pyqtSignal(bool)
     online, warmth = True, 50
 
     def temperature(self):
@@ -158,10 +163,12 @@ class VoltTest(unittest.TestCase):
     def test_charger(self):
         self.run_for(2)
         self.battery.update(plugged=True, status="Charging")
+        self.volt.senses.power_changed.emit()
         self.run_for(4)
         self.assertGreater(self.volt.rig.value["glow"], 0.9)
         self.assertGreater(self.volt.rig.value["plug"], 0.9)
         self.battery.update(plugged=False, status="Discharging")
+        self.volt.senses.power_changed.emit()
         self.run_for(3)
         self.assertLess(self.volt.rig.value["glow"], 0.1)
 
@@ -274,6 +281,18 @@ class VoltTest(unittest.TestCase):
         self.run_for(5)
         self.battery.update(status="Not charging", percent=80)
         self.assertTrue({"So full!", "belly"} <= self.signs_during(6))
+
+    def test_does_nothing_while_the_screen_is_off_or_locked(self):
+        self.run_for(1)
+        for freeze in (lambda on: setattr(self.volt.desktop, "screen_off", lambda: on),
+                       self.volt.set_locked):
+            freeze(True)
+            before = self.volt.clock
+            self.volt.tick()
+            self.assertEqual((self.volt.clock, self.volt.timer.interval()), (before, 1500))
+            freeze(False)
+            self.volt.tick()
+            self.assertGreater(self.volt.clock, before)
 
     def test_most_important_event_goes_first(self):
         self.run_for(3)
