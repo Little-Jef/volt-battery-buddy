@@ -845,6 +845,8 @@ class VoltTest(unittest.TestCase):
         QTest.qWait(700)
         self.assertEqual(volt.panel.values["health"].text(), "--")
         self.assertIn("doesn't offer", volt.panel.note.text())
+        self.assertTrue(volt.panel.tip.isHidden())
+        self.assertFalse(self.volt.panel.tip.isHidden())
         self.assertEqual(volt.panel.mode_buttons, {})
         self.assertNotIn("belly", volt.queue)
 

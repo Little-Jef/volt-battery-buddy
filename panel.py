@@ -457,6 +457,9 @@ class Panel(QWidget):
         limits = [(name, LIMIT_NAMES[name]) for name in battery_limit.options()]
         heading = QLabel("Stop charging at")
         box.addWidget(heading)
+        self.tip = QLabel("Plugged in a lot? Stopping at 80% helps your battery last longer.",
+                          objectName="dim")
+        box.addWidget(self.tip)
         self.limits = Choice(self, limits, None, self.run_helper)
         self.mode_buttons = self.limits.buttons
         self.check = QPushButton("Check now")
@@ -468,6 +471,7 @@ class Panel(QWidget):
         box.addWidget(self.note)
         self.can_limit = bool(limits)
         heading.setVisible(self.can_limit)
+        self.tip.setVisible(self.can_limit)
         self.check.setVisible(self.can_limit)
 
         row = QHBoxLayout()

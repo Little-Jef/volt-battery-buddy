@@ -15,7 +15,7 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, n
 - **Plays.** Pet him, throw him, feed him fireflies, or let him chase your mouse.
 - **Has moods**, remembers how you treat him, and dresses up for the holidays.
 - **Shows your battery** on his sign: charge, time left, health and charge limit.
-- **Can limit charging** to 80% or 70% on some laptops, which helps the battery last more years.
+- **Can limit charging** to 80% or 70% on some laptops. If yours stays plugged in a lot, this helps the battery last longer.
 
 | Click him | Right-click him |
 |---|---|
@@ -81,6 +81,12 @@ If you installed Volt with `install.sh` before, [remove that copy](#remove) firs
 To update, do the same with the newer version.
 
 ### Setting a charge limit
+
+**Is your laptop plugged in most of the time?** Then a limit is worth setting. Lithium-ion batteries wear out faster when they're kept full, especially when warm. A limit slows that down, but can't bring back capacity that's already gone.
+
+- **80%** is a good everyday choice.
+- **70%** is a little gentler, if you're almost always plugged in.
+- **100%** is for when you need the longest time unplugged, such as before a trip.
 
 Click Volt and pick a limit. Your system asks for your password, because changing it needs admin rights.
 
