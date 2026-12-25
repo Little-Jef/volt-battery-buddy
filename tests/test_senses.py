@@ -1,4 +1,4 @@
-"""Checks that Volt hears each desktop's lock screen, over a real but private message bus."""
+"""Checks that Volt hears lock screens and music players, over a real but private message bus."""
 import shutil
 import subprocess
 import sys
@@ -30,6 +30,49 @@ app.exec()
 print(heard)
 """
 
+PLAYER = """
+from PyQt6.QtCore import QCoreApplication, QObject, pyqtClassInfo, pyqtProperty
+from PyQt6.QtDBus import QDBusConnection
+
+@pyqtClassInfo("D-Bus Interface", "org.mpris.MediaPlayer2.Player")
+class Player(QObject):
+    PlaybackStatus = pyqtProperty(str, lambda self: "Playing")
+
+app = QCoreApplication([])
+bus, player = QDBusConnection.sessionBus(), Player()
+bus.registerObject("/org/mpris/MediaPlayer2", player, QDBusConnection.RegisterOption.ExportAllProperties)
+bus.registerService("org.mpris.MediaPlayer2.pretend")
+print("open", flush=True)
+app.exec()
+"""
+MUSIC = """
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+from PyQt6.QtCore import QCoreApplication, QTimer
+from PyQt6.QtDBus import QDBusConnection, QDBusMessage
+from senses import Senses
+
+def open_player():
+    player = subprocess.Popen([sys.executable, "-c", sys.argv[1]], stdout=subprocess.PIPE)
+    player.stdout.readline()
+    return player
+
+def announce(bus, **changed):
+    signal = QDBusMessage.createSignal("/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties",
+                                       "PropertiesChanged")
+    signal.setArguments(["org.mpris.MediaPlayer2.Player", changed, []])
+    bus.send(signal)
+
+app = QCoreApplication([])
+heard = []
+SCENE
+senses.music_changed.connect(heard.append)
+QTimer.singleShot(END, app.quit)
+app.exec()
+print(heard)
+"""
+
 
 @unittest.skipUnless(shutil.which("dbus-run-session"), "needs dbus-run-session")
 class LockScreenTest(unittest.TestCase):
@@ -44,6 +87,45 @@ class LockScreenTest(unittest.TestCase):
 
     def test_ignores_anything_else(self):
         self.assertEqual(self.heard("org.example.ScreenSaver"), "[]")
+
+
+@unittest.skipUnless(shutil.which("dbus-run-session"), "needs dbus-run-session")
+class MusicTest(unittest.TestCase):
+    def heard(self, scene, end=700):
+        code = MUSIC.replace("SCENE", "\n".join(line.strip() for line in scene.strip().splitlines()))
+        done = subprocess.run(["dbus-run-session", "--", sys.executable, "-c",
+                               code.replace("END", str(end)), PLAYER],
+                              cwd=PROJECT, capture_output=True, text=True, timeout=30)
+        return done.stdout.strip() or done.stderr
+
+    def test_hears_playing_pausing_and_nothing_else(self):
+        self.assertEqual(self.heard("""
+            senses = Senses(QDBusConnection.sessionBus())
+            heard.append(senses.music)
+            one = QDBusConnection.connectToBus(QDBusConnection.BusType.SessionBus, "one")
+            two = QDBusConnection.connectToBus(QDBusConnection.BusType.SessionBus, "two")
+            QTimer.singleShot(100, lambda: announce(one, Metadata={"xesam:title": "A song"}, Volume=0.5))
+            QTimer.singleShot(200, lambda: announce(one, PlaybackStatus="Playing"))
+            QTimer.singleShot(300, lambda: announce(two, PlaybackStatus="Playing"))
+            QTimer.singleShot(400, lambda: announce(one, PlaybackStatus="Paused"))
+            QTimer.singleShot(500, lambda: announce(two, PlaybackStatus="Stopped"))
+        """), "[False, True, False]")
+
+    def test_notices_a_player_opening_and_closing(self):
+        self.assertEqual(self.heard("""
+            senses = Senses(QDBusConnection.sessionBus())
+            opened = []
+            QTimer.singleShot(50, lambda: opened.append(open_player()))
+            QTimer.singleShot(1500, lambda: opened[0].kill())
+        """, 1900), "[True, False]")
+
+    def test_notices_music_that_was_already_playing(self):
+        self.assertEqual(self.heard("""
+            player = open_player()
+            senses = Senses(QDBusConnection.sessionBus())
+            heard.append(senses.music)
+            player.kill()
+        """, 300), "[True, False]")
 
 
 if __name__ == "__main__":

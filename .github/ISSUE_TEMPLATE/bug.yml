@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: Volt's version, and how you installed him
-      placeholder: 2.1.0, from the .deb
+      placeholder: 2.2.0, from the .deb
     validations:
       required: true
   - type: textarea

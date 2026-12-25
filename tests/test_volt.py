@@ -67,7 +67,12 @@ class PretendSenses(QObject):
     gadget_removed = pyqtSignal(str)
     power_changed = pyqtSignal()
     locked = pyqtSignal(bool)
-    online, warmth = True, 50
+    music_changed = pyqtSignal(bool)
+    online, warmth, music = True, 50, False
+
+    def play(self, music):
+        self.music = music
+        self.music_changed.emit(music)
 
     def temperature(self):
         return self.warmth
@@ -88,6 +93,8 @@ class VoltTest(unittest.TestCase):
         self.hour = 14
         buddy.Buddy.today = staticmethod(lambda: self.date)
         self.date = date(2026, 6, 10)
+        self.skipped = 0
+        buddy.Buddy.seconds = lambda volt: volt.clock + self.skipped
         self.volt = buddy.Buddy()
         self.volt.timer.stop()
         self.volt.show()
@@ -458,9 +465,213 @@ class VoltTest(unittest.TestCase):
         self.assertEqual(self.volt.message[0], "Merry Christmas!")
         self.assertIn("day 199", self.volt.panel.about()[0])
 
+    def test_shows_a_message_then_goes_back_to_the_battery(self):
+        self.run_for(8)
+        self.assertEqual(self.volt.told("say", "  Build\n\x1b done! "), (True, ""))
+        self.run_for(1)
+        self.assertEqual(self.volt.rig.page[:2], ("Build done!", ""))
+        self.run_for(9)
+        self.assertEqual(self.volt.sign_text()[0], "60%")
+        self.assertFalse(self.volt.told("say", " \n ")[0])
+
+    def test_messages_wait_their_turn_and_long_ones_come_in_parts(self):
+        self.run_for(1)
+        words = " ".join(f"word{i}" for i in range(24))
+        self.volt.told("say", words)
+        self.volt.told("say", "second")
+        seen = []
+
+        def look(_t):
+            text, _small, icon = self.volt.sign_text()
+            if icon == "note" and text not in seen:
+                seen.append(text)
+        self.run_for(30, each=look)
+        self.assertEqual(" ".join(seen), words + " second")
+        self.volt.told("say", "x" * 5000)
+        self.assertLessEqual(sum(map(len, self.volt.notes[0])), 240)
+
+    def test_holds_a_message_until_you_are_back(self):
+        self.volt.next_walk = 1e9
+        for hour in (14, 2):  # napping, then hanging upside down
+            self.hour = hour
+            self.volt.desktop.idle = 999
+            self.run_for(8)
+            self.volt.told("say", "Done!")
+            self.run_for(60)
+            self.assertEqual(self.volt.sign_text()[0], "Done!")
+            self.volt.desktop.idle = 0
+            self.run_for(5)
+            self.assertEqual(self.volt.sign_text()[0], "Done!")
+            self.run_for(6)
+            self.assertNotEqual(self.volt.sign_text()[0], "Done!")
+
+    def test_holds_a_message_until_fullscreen_ends(self):
+        self.window(fullscreen=True)
+        self.run_for(1)
+        self.volt.told("say", "Done!")
+        self.run_for(30)
+        self.window()
+        self.run_for(2)
+        self.assertEqual(self.volt.sign_text()[0], "Done!")
+
+    def test_hides_shows_a_message_from_the_corner_and_comes_out(self):
+        self.run_for(1)
+        self.assertTrue(self.volt.told("hide")[0])
+        self.run_for(5)
+        self.assertEqual(self.volt.state, "tucked")
+        self.assertIn("volt show", self.volt.told("trick")[1])
+        self.volt.told("say", "Psst")
+        self.run_for(3)
+        self.assertLess(self.volt.rig.value["away"], 0.2)
+        self.assertEqual(self.volt.state, "tucked")
+        self.run_for(9)
+        self.assertGreater(self.volt.rig.value["away"], 0.8)
+        self.volt.told("show")
+        self.run_for(4)
+        self.assertEqual(self.volt.state, "stand")
+
+    def test_does_the_trick_he_is_told(self):
+        for trick in buddy.TRICKS:
+            self.run_for(8)
+            self.volt.next_walk = 1e9
+            if trick == "loop" and not self.volt.can_loop():
+                self.assertFalse(self.volt.told("trick", trick)[0])
+                continue
+            self.assertTrue(self.volt.told("trick", trick)[0])
+            self.assertEqual((self.volt.state, self.volt.trick), ("trick", trick))
+        self.assertIn("whirl", self.volt.told("trick", "backflip")[1])
+
+    def test_changes_outfit_when_told(self):
+        self.run_for(8)
+        self.assertTrue(self.volt.told("outfit", "santa")[0])
+        self.assertEqual((self.volt.rig.outfit, self.volt.settings["outfit"]), ("santa", "santa"))
+        self.assertIn("hacker", self.volt.told("outfit")[1])
+        self.assertFalse(self.volt.told("outfit", "tuxedo")[0])
+        self.assertFalse(self.volt.told("sing")[0])
+        self.assertEqual(self.volt.told("status"), (True, "Volt: here, feeling content"))
+
+    def test_dances_to_music_with_breaks(self):
+        self.volt.next_walk = 1e9
+        self.run_for(8)
+        self.volt.senses.play(True)
+        self.assertTrue(self.volt.rig.headphones)
+        self.assertIn("Ooh, music!", self.signs_during(3))
+        dancing = []
+        self.run_for(120, each=lambda _t: dancing.append(self.volt.act == "dance"))
+        self.assertTrue(0.2 < sum(dancing) / len(dancing) < 0.75)
+        self.assertEqual(self.volt.state, "stand")
+        while self.volt.act != "dance":
+            self.run_for(0.1)
+        self.volt.senses.play(False)
+        self.run_for(1)
+        self.volt.senses.play(True)  # the next song
+        self.assertEqual((self.volt.rig.headphones, self.volt.queue), (True, {}))
+        self.volt.senses.play(False)
+        self.run_for(4)
+        self.assertFalse(self.volt.rig.headphones)
+        self.assertNotIn("dance", self.signs_during(60))
+
+    def test_does_not_dance_when_he_should_not(self):
+        self.volt.senses.play(True)
+        self.volt.settings["quiet"] = True
+        self.assertNotIn("dance", self.signs_during(60))
+        self.assertTrue(self.volt.rig.headphones)
+        self.volt.settings["quiet"] = False
+        self.battery.update(percent=15)
+        self.run_for(6)
+        self.assertNotIn("dance", self.signs_during(60))
+        self.battery.update(percent=60)
+        self.volt.panel.dance.setChecked(False)
+        self.assertFalse(self.volt.rig.headphones)
+        self.assertNotIn("dance", self.signs_during(60))
+
+    def test_focus_is_quiet_then_celebrates_and_nags(self):
+        self.land_on_window()
+        self.assertTrue(self.volt.told("focus")[0])
+        self.volt.senses.play(True)
+        self.run_for(6)
+        self.assertEqual((self.volt.feet.y(), self.volt.perch.window), (self.area.bottom() + 1, None))
+        self.assertEqual(self.volt.rig.page[:2], ("25 min", "Focus"))
+        spot, self.volt.next_walk, self.volt.next_act = QPointF(self.volt.feet), 0, 0
+        self.volt.desktop.popup = (300, 40)
+        signs = self.signs_during(100)
+        self.assertEqual((self.volt.state, self.volt.feet), ("stand", spot))
+        self.assertFalse(signs & {"dance", "huff", "hop", "Ooh, music!"})
+        self.assertIn("24 min left", self.volt.told("status")[1])
+        self.skipped += 24 * 60
+        signs = set()
+        seen = self.run_for(6, each=lambda _t: signs.add(self.volt.sign_text()[0]))
+        self.assertIn("trick", seen)
+        self.assertIn("Time for a break!", signs)
+        self.assertIn("Go stretch!", self.signs_during(100))
+        self.assertEqual(self.volt.focus[0], "break")
+        self.skipped += 5 * 60
+        self.assertIn("Break's over. Ready?", self.signs_during(9))
+        self.assertIsNone(self.volt.focus)
+
+    def test_focus_can_be_stopped_and_refuses_nonsense(self):
+        self.run_for(1)
+        for text in ("0", "-5", "181", "soon", "1e3"):
+            self.assertFalse(self.volt.told("focus", text)[0])
+        self.assertFalse(self.volt.told("focus", "stop")[0])
+        self.volt.show_menu()
+        self.pick("Focus for 25 minutes")
+        self.run_for(5)
+        self.assertEqual((self.volt.state, self.volt.sign_text()[1]), ("stand", "Focus"))
+        self.volt.show_menu()
+        self.pick("Stop the timer")
+        self.run_for(5)
+        self.assertEqual((self.volt.focus, self.volt.sign_text()[0]), (None, "60%"))
+
+    def test_focus_ending_while_you_are_away_or_locked(self):
+        self.volt.next_walk = 1e9
+        for hour in (14, 2):
+            self.hour = hour
+            self.volt.told("focus", "50")
+            self.run_for(5)
+            self.volt.desktop.idle = 999
+            self.run_for(5)
+            self.assertEqual(self.volt.state, "sleep")  # never the ceiling, so the time stays in view
+            self.skipped += 50 * 60
+            self.run_for(30)
+            self.assertEqual(self.volt.sign_text()[0], "Time for a break!")
+            self.assertEqual(round(self.volt.focus[2] - self.volt.focus[1]), 600)
+            self.volt.desktop.idle = 0
+            self.run_for(20)
+            self.volt.told("focus", "stop")
+            self.run_for(5)
+        self.volt.told("focus", "10")
+        self.run_for(5)
+        self.skipped += 3600  # locked for an hour
+        self.run_for(5)
+        self.assertEqual((self.volt.focus, self.volt.sign_text()[0]), (None, "Focus time done!"))
+
+    def test_focus_leaves_him_hidden_or_where_you_put_him(self):
+        self.run_for(1)
+        self.volt.told("hide")
+        self.run_for(5)
+        self.volt.told("focus", "10")
+        self.run_for(5)
+        self.assertEqual(self.volt.state, "tucked")
+        self.skipped += 600
+        self.run_for(3)
+        self.assertEqual(self.volt.state, "tucked")
+        self.assertLess(self.volt.rig.value["away"], 0.2)  # pops up to tell you
+        self.volt.told("focus", "stop")
+        self.volt.told("show")
+        self.run_for(12)
+        self.volt.feet = QPointF(400, 400)
+        self.volt.set_stay(True)
+        self.volt.settle()
+        spot = QPointF(self.volt.feet)
+        self.volt.told("focus")
+        self.run_for(8)
+        self.assertEqual(self.volt.feet, spot)
+
     def test_every_outfit_draws_in_every_mood(self):
         for outfit in (None, "santa", "hacker", "party", "witch"):
             self.volt.rig.wear(outfit)
+            self.volt.rig.listen(not self.volt.rig.headphones)
             for mood in MOODS:
                 self.volt.rig.mood(mood)
                 self.volt.rig.hacking = mood == "focused"

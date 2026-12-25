@@ -12,6 +12,7 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, n
 
 - **Lives on your windows.** He lands on the one you're using, rides along when you move it, and falls off if you yank it.
 - **Notices things:** the charger, Wi-Fi dropping, USB devices, a hot processor, notifications, bedtime.
+- **Dances** in his headphones when your music player or browser is playing something.
 - **Plays.** Pet him, throw him, feed him fireflies, or let him chase your mouse.
 - **Has moods**, remembers how you treat him, and dresses up for the holidays.
 - **Shows your battery** on his sign: charge, time left, health and charge limit.
@@ -122,9 +123,36 @@ sh ~/.local/share/volt/install.sh remove
 
 His memories stay in `~/.local/share/battery-buddy`. Delete that folder too if you want everything gone.
 
+## Focus timer
+
+Right-click Volt and choose **Focus for 25 minutes**. He sits quietly in the corner with the minutes on his sign, and doesn't wander, dance or follow your windows. When the time is up he celebrates and starts a 5-minute break. Keep working through it, and he'll grumble at you.
+
+For a different length, use `volt focus 50` in a terminal. The break is a fifth of that, up to 15 minutes.
+
+## Talk to him from the terminal
+
+While Volt is running, the `volt` command lets you, or any script, talk to him:
+
+```sh
+make; volt say "Build finished"   # put a message on his sign
+volt trick flip                   # flip, whirl, toss or loop, or leave it out for a surprise
+volt outfit santa                 # santa, hacker, none or auto
+volt focus 50                     # time 50 minutes of work, or 25 without a number
+volt focus stop                   # stop the timer early
+volt hide                         # tuck him into the corner
+volt show                         # bring him back
+volt status                       # how the battery and Volt are doing
+```
+
+If you're away or watching something in fullscreen, he holds up your message until you're back. Messages can be up to 240 characters.
+
+From a checkout, use `./volt` instead.
+
 ## Privacy
 
-Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, and where a notification popped up. His Computer page lists busy apps while it's open, and saves nothing.
+Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, where a notification popped up, and whether something is playing, but never what. His Computer page lists busy apps while it's open, and saves nothing.
+
+The `volt` command reaches him through a file in his folder that only your user account can open.
 
 What he remembers (settings, mood, counts of cuddles and throws, one battery health reading a day) stays in `~/.local/share/battery-buddy` on your computer.
 
@@ -143,13 +171,14 @@ Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) has ideas for every skill level
 | `mind.py` | His moods and memory |
 | `panel.py`, `menu.py` | The windows |
 | `desktop.py`, `senses.py`, `system.py` | What he notices about the computer |
+| `remote.py`, `volt` | The `volt` command |
 | `battery.py`, `battery_limit.py` | Battery readings and the charge limit |
 
 ```sh
 python3 -m unittest discover tests   # run the tests
 python3 docs/make_pictures.py        # redraw the pictures above (needs Pillow)
 sh packaging/make_deb.sh             # build the .deb into dist/
-sh make_release.sh 2.1.0             # pack a whole release into dist/
+sh make_release.sh 2.2.0             # pack a whole release into dist/
 ```
 
 To collect read-only battery and desktop compatibility information:
@@ -164,6 +193,7 @@ don't let `pip` install into the system, so use [pipx](https://pipx.pypa.io) fro
 ```sh
 pipx install .
 volt-battery-buddy
+volt say "Hello!"
 volt-battery-diagnose
 ```
 

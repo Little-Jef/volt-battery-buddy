@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "volt-battery-buddy"
-version = "2.1.0"
+version = "2.2.0"
 description = "A battery companion for Linux desktops"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,7 @@ license = "MIT"
 dependencies = ["PyQt6"]
 
 [project.scripts]
+volt = "remote:main"
 volt-battery-buddy = "buddy:main"
 volt-battery-diagnose = "battery_limit:diagnose_main"
 
@@ -26,6 +27,7 @@ py-modules = [
     "outfits",
     "panel",
     "prop",
+    "remote",
     "rig",
     "senses",
     "system",

@@ -8,6 +8,7 @@ app=$data/volt
 menu=$data/applications/battery-buddy.desktop
 login=$HOME/.config/autostart/battery-buddy.desktop
 here=$(dirname "$(readlink -f "$0")")
+command=$HOME/.local/bin/volt
 service=/etc/systemd/system/volt-charge-limit.service
 
 [ "$(id -u)" != 0 ] || { echo "Please run this as yourself, without sudo."; exit 1; }
@@ -30,6 +31,7 @@ if [ "$1" = remove ]; then
     stop_volt
     rm -rf "$app"
     rm -f "$menu" "$login"
+    [ "$(readlink "$command")" != "$app/volt" ] || rm -f "$command"
     echo "Volt is gone. His memories are still in $HOME/.local/share/battery-buddy"
     exit 0
 fi
@@ -157,9 +159,15 @@ fi
 if [ "$here" != "$app" ]; then
     stop_volt
     mkdir -p "$app"
-    cp "$here"/*.py "$here"/*.sh "$here"/volt.png "$here"/volt-charge-limit.service \
+    cp "$here"/*.py "$here"/*.sh "$here"/volt "$here"/volt.png "$here"/volt-charge-limit.service \
        "$here"/LICENSE "$app/"
-    chmod +x "$app/start.sh"
+    chmod +x "$app/start.sh" "$app/volt"
+fi
+mkdir -p "$HOME/.local/bin"
+if [ ! -e "$command" ] && [ ! -L "$command" ]; then
+    ln -s "$app/volt" "$command"
+elif [ "$(readlink "$command")" != "$app/volt" ]; then
+    echo "You already have another $command, so that was left alone."
 fi
 mkdir -p "$data/applications"
 cat > "$menu" <<ENTRY
@@ -177,6 +185,12 @@ fi
 
 echo "Volt is installed. Find him in your applications menu, or run:"
 echo "    \"$app/start.sh\" &"
+echo
+echo "To talk to him from a terminal:  volt say \"Hello!\"   (or volt --help)"
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "If that isn't found, log out and in again, or run $command" ;;
+esac
 echo
 echo "To keep a charge limit after restarts, on laptops that support one:"
 echo "    sudo sh \"$app/install_service.sh\" 80"
