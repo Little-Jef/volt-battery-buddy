@@ -30,6 +30,7 @@ SPRINGS = {
     "glow": (0, 40, 12),
     "pat": (0, 120, 17),     # one hand: 0 on the sign, 1 on his belly
     "point": (0, 120, 17),   # -1 or 1: points that way with one hand
+    "away": (0, 150, 17),    # sign put away, both hands holding the edge he hides behind
     "fan": (0, 120, 17),     # one wing raised to fan his face
     "hang": (0, 90, 16),     # upside down: keeps the sign readable
     "plug": (0, 90, 12),     # charging cable: 0 away, 1 plugged in
@@ -65,6 +66,7 @@ ORANGE, RED, WHITE = QColor("#ffb86c"), QColor("#ff5555"), QColor("#f8f8f2")
 NO_PEN = Qt.PenStyle.NoPen
 CANVAS, ANCHOR = 290, QPointF(145, 205)  # canvas size, and where his feet are on it
 MIDDLE = -60  # height of the point he spins around
+DIP = 61      # how far below the edge his feet go when he hides, so only his eyes show
 
 
 @lru_cache(maxsize=16)
@@ -322,6 +324,9 @@ class Rig:
             which = 1 if v["point"] > 0 else 0
             away = QPointF((78 if which else -78), -70 + 2 * math.sin(self.clock * 5))
             hands[which] += (away - hands[which]) * clamp(abs(v["point"]), 0, 1)
+        if v["away"] > 0.01:
+            for side, hand in zip((-1, 1), hands):
+                hand += (QPointF(side * 47, -DIP - 3) - hand) * clamp(v["away"], 0, 1)
         for side, hand in zip((-1, 1), hands if part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
             bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
@@ -600,7 +605,12 @@ class Rig:
             p.drawPolygon(QPolygonF([QPointF(-5, y), QPointF(-1.5, y + 0.8), QPointF(-3.2, y + 5)]))
 
     def paint_sign(self, p, v, breath):
+        out = 1 - clamp(v["away"], 0, 1)
+        if out < 0.03:
+            return
         p.save()
+        p.translate(0, 80 * (1 - out))
+        p.setOpacity(p.opacity() * min(out * 2, 1))
         p.translate(math.sin(math.radians(v["swing"])) * 8, -121 - breath * 0.8)
         p.rotate(v["swing"])
         p.translate(0, -28)

@@ -239,6 +239,116 @@ class VoltTest(unittest.TestCase):
         self.volt.senses.online_changed.emit(True)
         self.assertFalse({"No signal", "Online!"} & self.signs_during(8))
 
+    def pick(self, name):
+        menu = self.volt.menu
+        menu.choose([item.name for item in menu.items].index(name))
+
+    def test_stops_for_the_menu_and_carries_on(self):
+        self.run_for(2)
+        self.volt.feet.setX(600)
+        self.volt.walk_to = 900
+        self.volt.go("walk")
+        self.volt.rig.stride = 0.0
+        self.run_for(1)
+        self.volt.show_menu()
+        spot = QPointF(self.volt.feet)
+        self.run_for(40)
+        self.assertEqual((self.volt.state, self.volt.feet), ("wait", spot))
+        self.assertAlmostEqual(abs(self.volt.rig.value["point"]), 1, delta=0.05)
+        self.volt.menu.fold()
+        self.assertEqual((self.volt.state, self.volt.menu), ("stand", None))
+
+    def test_menu_opens_beside_him_on_the_side_with_room(self):
+        self.run_for(2)
+        for x, right in ((200, True), (self.area.right() - 62, False)):
+            self.volt.feet.setX(x)
+            self.volt.show_menu()
+            menu = self.volt.menu
+            card = menu.geometry().adjusted(18, 18, -18, -18)
+            self.assertEqual(menu.right_side, right)
+            self.assertTrue(self.area.contains(card))
+            self.assertTrue(card.left() > x + 50 if right else card.right() < x - 50)
+            menu.fold()
+
+    def test_hovers_mid_flight_then_lands_and_does_the_trick(self):
+        self.window()
+        while self.volt.state != "fly" and self.volt.clock < 10:
+            self.run_for(0.1)
+        self.run_for(0.5)
+        self.assertEqual(self.volt.state, "fly")
+        self.volt.show_menu()
+        spot = QPointF(self.volt.feet)
+        self.run_for(3)
+        self.assertEqual((self.volt.state, self.volt.feet), ("wait", spot))
+        self.pick("Do a trick")
+        self.assertEqual(self.volt.state, "fly")
+        self.assertIn("trick", self.run_for(4))
+
+    def test_switches_leave_the_menu_open(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        self.pick("Quiet mode")
+        self.pick("Stay here")
+        self.assertIsNotNone(self.volt.menu)
+        self.assertTrue(self.volt.settings["quiet"] and self.volt.settings["stay"])
+        self.pick("Stay here")
+        self.run_for(1)
+        self.assertEqual(self.volt.state, "wait")
+        self.volt.menu.fold()
+        self.assertFalse(self.volt.settings["stay"])
+
+    def test_menu_closing_by_itself_never_leaves_him_stuck(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        self.volt.menu.hide()
+        self.assertEqual((self.volt.state, self.volt.menu), ("stand", None))
+        self.land_on_window()
+        self.volt.show_menu()
+        self.volt.desktop.front = None
+        self.run_for(5)
+        self.assertIsNone(self.volt.menu)
+        self.assertEqual(self.volt.feet.y(), self.area.bottom() + 1)
+
+    def test_minimizes_to_the_corner_and_comes_back(self):
+        self.window()
+        self.run_for(5)
+        self.volt.show_menu()
+        self.pick("Minimize to corner")
+        self.run_for(5)
+        edge = self.area.bottom() + 1
+        self.assertEqual(self.volt.state, "tucked")
+        self.assertAlmostEqual(self.volt.feet.y(), edge + buddy.DIP, places=3)
+        self.assertGreater(self.volt.rig.value["away"], 0.95)
+        self.assertTrue(battery.load_settings()["minimized"])
+        self.volt.senses.drive_added.emit("Stick")
+        self.volt.desktop.idle = 900
+        self.run_for(40)
+        self.assertEqual(self.volt.state, "tucked")
+        self.assertGreaterEqual(self.volt.pace(), 40)
+        again = buddy.Buddy()  # still hiding after a restart
+        again.timer.stop()
+        self.assertEqual((again.state, again.feet.y()), ("tucked", edge + buddy.DIP))
+        self.volt.desktop.idle = 0
+        self.volt.desktop.front = None
+        self.volt.clicked()
+        self.run_for(4)
+        self.assertEqual((self.volt.state, self.volt.feet.y()), ("stand", edge))
+        self.assertFalse(battery.load_settings()["minimized"])
+        self.assertLess(self.volt.rig.value["away"], 0.05)
+
+    def test_minimized_keeps_his_favourite_spot(self):
+        self.volt.feet = QPointF(500, 400)
+        self.volt.panel.stay.setChecked(True)
+        self.volt.minimize()
+        self.run_for(5)
+        self.assertEqual(self.volt.state, "tucked")
+        self.volt.panel.set_option("size", "small")
+        self.run_for(1)
+        self.assertEqual(self.volt.state, "tucked")
+        self.volt.come_out()
+        self.run_for(5)
+        self.assertEqual(self.volt.feet, QPointF(500, 400))
+
     def test_notices_a_mouse_or_keyboard(self):
         self.run_for(2)
         self.volt.senses.gadget_added.emit("Mouse + keys")

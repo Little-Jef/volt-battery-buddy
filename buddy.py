@@ -3,7 +3,8 @@
 
 Run:  python3 buddy.py
 Click Volt for the panel, double-click for a trick, right-click for the menu.
-Drag or throw him, or stroke his head with the mouse.
+Drag or throw him, or stroke his head with the mouse. Minimized, he hides in
+the corner: hover to see the battery, click to bring him back.
 
 This file decides what Volt does. rig.py is how he looks and moves, desktop.py
 is what he can sense about your windows, and panel.py is the pop-up.
@@ -19,15 +20,16 @@ from datetime import datetime
 
 from PyQt6.QtCore import QLockFile, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QCursor, QPainter
-from PyQt6.QtWidgets import QApplication, QMenu, QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
 from desktop import Desktop
+from menu import Item, Menu
 from panel import Panel
 from prop import Bug, Stick
 from rig import ANCHOR as FEET
 from rig import CANVAS as SIZE
-from rig import Rig, clamp
+from rig import DIP, Rig, clamp
 from senses import Senses
 
 HEADROOM = 206             # space he needs above a window to stand on it
@@ -56,14 +58,6 @@ def distance_to(a, b):
     return math.hypot(a.x() - b.x(), a.y() - b.y())
 
 
-MENU_STYLE = """
-QMenu { background: #282a36; color: #f8f8f2; border: 1px solid #6272a4; padding: 5px;
-        font-size: 13px; }
-QMenu::item { padding: 6px 26px 6px 22px; border-radius: 5px; }
-QMenu::item:selected { background: #bd93f9; color: #21222c; }
-QMenu::separator { height: 1px; background: #44475a; margin: 5px 8px; }
-"""
-
 # How much he cares about each event (higher goes first), and for how many seconds.
 REACTIONS = {"usb": (5, 30), "gadget": (5, 30), "offline": (4, 30), "online": (4, 30), "belly": (3, 60),
              "hot": (3, 10), "bedtime": (2, 600), "ping": (1, 4)}
@@ -85,9 +79,9 @@ class Buddy(QWidget):
 
         self.rig = Rig()
         self.plugged_at = 0.0
-        self.fit()
         self.clock = 0.0
         self.state, self.since = "stand", 0.0
+        self.fit()
         self.act, self.act_start, self.act_time, self.act_then = None, 0.0, 0.0, None
         self.message, self.message_until = ("", "", ""), 0.0
         self.queue = {}            # events waiting for a reaction: name -> (when, details)
@@ -103,6 +97,9 @@ class Buddy(QWidget):
         self.chase_until, self.chase_side, self.caught = 0.0, 1, None
         self.look_at = None        # a spot on the screen that caught his eye
         self.last_ping = -99.0
+        self.menu = None
+        self.hovering = self.relaunch = False  # while the menu is open: in the air, off his perch
+        self.peeking = False       # hidden, but holding up his sign
         self.heat, self.hot, self.next_fan, self.next_warm = None, False, 0.0, 0.0
         self.night = False
         self.senses = Senses()
@@ -139,6 +136,11 @@ class Buddy(QWidget):
         self.feet = QPointF(self.perch.right, self.perch.y)
         if self.settings.get("stay") and self.settings.get("feet"):
             self.feet = self.on_screen(QPointF(*self.settings["feet"]))
+        if self.settings.get("minimized"):
+            self.feet = self.corner() + QPointF(0, DIP * self.scale)
+            self.state = "tucked"
+            self.rig.value["away"] = 1.0
+            self.clickable()
         self.before = QPointF(self.feet)
         self.place()
 
@@ -164,10 +166,16 @@ class Buddy(QWidget):
         self.half, self.headroom = HALF * k, HEADROOM * k
         self.setFixedSize(math.ceil(SIZE * k), math.ceil(SIZE * k))
         self.rig.resize(k)
-        self.desktop.catch_clicks_in(int(self.winId()), [
-            [n * k for n in box] for box in (
-                (FEET.x() - 64, FEET.y() - 181, 128, 60),     # the sign
-                (FEET.x() - 50, FEET.y() - 121, 100, 124))])  # Volt
+        self.clickable()
+
+    def clickable(self):
+        """Clicks land on Volt and his sign. Everywhere else they go straight through."""
+        boxes = [(FEET.x() - 64, FEET.y() - 181, 128, 60),   # the sign
+                 (FEET.x() - 50, FEET.y() - 121, 100, 124)]  # Volt
+        if self.state == "tucked":
+            boxes = [(FEET.x() - 54, FEET.y() - 121, 108, 121 - DIP)]
+        self.desktop.catch_clicks_in(int(self.winId()),
+                                     [[n * self.scale for n in box] for box in boxes])
 
     def above(self, height):
         """The spot this far above his feet, whatever his size."""
@@ -213,7 +221,11 @@ class Buddy(QWidget):
     def go(self, state):
         if state not in ("walk", "sleep"):
             self.last_push = self.clock
-        self.state, self.since = state, self.clock
+        old, self.state, self.since = self.state, state, self.clock
+        if "tucked" in (old, state) and old != state:
+            self.settings["minimized"] = state == "tucked"
+            battery.save_settings(self.settings)
+            self.clickable()
         if state != "walk":
             self.rig.stride = None
 
@@ -281,8 +293,10 @@ class Buddy(QWidget):
     def sense(self):
         old, self.info = self.info, battery.read()
         if self.info["plugged"] != old["plugged"]:
-            if self.info["plugged"]:
-                self.plugged_at = self.clock
+            self.plugged_at = self.clock
+            if self.state == "tucked":  # keep it subtle
+                self.rig.kick(ear_l=-300, ear_r=300)
+            elif self.info["plugged"]:
                 self.say("Yum, power!")
                 self.last_push = self.clock
                 self.do("zap", 0.6)
@@ -492,6 +506,8 @@ class Buddy(QWidget):
         elif name == "size":
             self.say({"small": "Eep, tiny!", "large": "ROAR!"}.get(value, "Just right"), 3)
             self.fit()
+            if self.state == "tucked":
+                return
             self.rig.kick(squash=5)
             if self.settings.get("stay"):
                 self.settle()
@@ -505,33 +521,88 @@ class Buddy(QWidget):
             return
         QApplication.quit()
 
-    def show_menu(self, spot):
+    # --- the menu -------------------------------------------------------
+    def show_menu(self):
+        """Stop, take a bow, and open the menu beside him."""
+        if self.menu or self.held_by is not None:
+            return
         self.attention()
-        menu = QMenu(self)
-        menu.setStyleSheet(MENU_STYLE)
-        asleep = self.state in ("sleep", "hang")
-        if asleep:
-            menu.addAction("Wake up", self.wake)
+        self.click_due = None
+        resting = self.state in ("sleep", "hang")
+        hidden = self.state == "tucked"
+        if resting:
+            things = [Item("Wake up", "wake", self.wake)]
+        elif hidden:
+            things = [Item("Bring him back", "return", self.come_out)]
         else:
-            menu.addAction("Do a trick", self.do_trick)
-            menu.addAction("Release a bug", self.release_bug)
-            chase = menu.addAction("Chase my mouse", self.start_chase)
-            chase.setEnabled(not self.settings.get("stay"))
-            menu.addAction("Take a nap", self.nap)
-        menu.addSeparator()
-        for name, on, change in (("Quiet mode", self.settings.get("quiet", False),
-                                  self.panel.quiet.setChecked),
-                                 ("Stay here", self.settings.get("stay", False),
-                                  self.panel.stay.setChecked)):
-            action = menu.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(on)
-            action.toggled.connect(change)
-        menu.addSeparator()
-        menu.addAction("Battery panel", self.toggle_panel)
-        menu.addAction("Quit", self.leave)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.popup(spot)
+            things = [Item("Do a trick", "trick", lambda: self.when_landed(self.do_trick)),
+                      Item("Release a bug", "bug", self.release_bug),
+                      Item("Chase my mouse", "chase", lambda: self.when_landed(self.start_chase),
+                           enabled=not self.settings.get("stay")),
+                      Item("Take a nap", "nap", lambda: self.when_landed(self.nap))]
+        switches = [Item("Quiet mode", "quiet", self.panel.quiet.setChecked,
+                         bool(self.settings.get("quiet"))),
+                    Item("Stay here", "stay", self.panel.stay.setChecked,
+                         bool(self.settings.get("stay")))]
+        rest = [Item("Battery panel", "battery", self.toggle_panel)]
+        if not hidden:
+            rest.append(Item("Minimize to corner", "minimize", self.minimize))
+        rest.append(Item("Quit Volt", "quit", self.leave))
+        tail, hours = battery.time_left(self.info, self.settings.get("limit"))
+        state = ("charging" if self.info["status"] == "Charging" else
+                 "plugged in" if self.info["plugged"] else "on battery")
+        note = f"{self.info['percent']}%, {state}"
+        if hours is not None:
+            note += f", {battery.format_hours(hours)} {tail}"
+        self.menu = Menu("Volt", note, [things, switches, rest])
+        self.menu.closed.connect(self.menu_closed)
+        if resting or hidden:
+            self.rig.kick(ear_l=-260, ear_r=260)
+        else:
+            self.stop_here()
+        reach = 122 if self.state == "wait" and self.hovering else 78  # leave room for his wings
+        self.menu.open_beside(self.above(85 if hidden else 75), reach * self.scale, self.area())
+        self.menu_side = self.menu.right_side
+        self.timer.setInterval(16)
+
+    def stop_here(self):
+        """Hold still until the menu closes, hovering if he was in the air."""
+        if self.state == "trick" and (self.trick in ("whirl", "toss") or self.settings.get("stay")):
+            self.feet = QPointF(self.trick_from)  # his feet never really left this spot
+            self.state = "stand"
+        self.relaunch = self.state not in ("stand", "walk")
+        self.hovering = self.relaunch and self.state not in ("crouch", "dizzy")
+        if self.state == "trick" or self.hovering:
+            self.unwind()
+        self.interrupt()
+        self.petted_until = 0.0
+        self.go("wait")
+        self.rig.kick(squash=-4, swing=random.choice((-90, 90)))
+
+    def step_wait(self, dt):
+        if self.menu is None:
+            self.menu_closed()
+        elif not self.relaunch and not self.ride(dt):
+            self.menu.fold()  # his window went away
+
+    def menu_closed(self):
+        self.menu = None
+        if self.state != "wait":
+            return
+        if self.settings.get("stay"):
+            self.settle()
+        elif self.relaunch:
+            self.launch(crouch=False)
+        else:
+            self.go("stand")
+            self.next_walk = max(self.next_walk, self.clock + 4)
+
+    def when_landed(self, action):
+        """Do it now, or as soon as he's back on his feet."""
+        if self.state in ("fly", "crouch"):
+            self.after_landing = action
+        else:
+            action()
 
     def react_gadget(self, kind):
         self.react_usb("New USB!", kind)
@@ -754,11 +825,12 @@ class Buddy(QWidget):
             self.timer.setInterval(pace)
         if self.isVisible():
             box = None
+            still = self.state in ("stand", "walk", "tucked") or self.state == "wait" and not self.hovering
             if self.state == "sleep":
                 box = QRect(-77, -195, 186, 204)
             elif self.state == "hang" and not self.rig.busy():
                 box = QRect(-77, -122, 186, 186)
-            elif self.state in ("stand", "walk") and self.rig.compact():
+            elif still and self.rig.compact():
                 box = QRect(-92, -205, 184, 214)
             if box and self.was_still:  # just Volt, not the empty space around him
                 offset = self.feet - QPointF(self.pos())
@@ -780,9 +852,10 @@ class Buddy(QWidget):
             return 33
         saving = (self.settings.get("energy") == "calm"
                   or self.info["percent"] <= 20 and not self.info["plugged"])
-        travelling = self.state not in ("stand", "sleep", "hang") or self.velocity.manhattanLength() > 5
+        still = self.state in ("stand", "sleep", "hang", "tucked") or self.state == "wait" and not self.hovering
+        travelling = not still or self.velocity.manhattanLength() > 5
         if travelling or self.held_by is not None:
-            return 33 if saving or self.state in ("walk", "snack") else 16
+            return 33 if saving or self.state in ("walk", "snack", "wait") else 16
         if self.clock - self.last_push < 0.7:  # just clicked, landed or startled
             return 16
         if self.state in ("sleep", "hang"):
@@ -791,6 +864,8 @@ class Buddy(QWidget):
             return 40
         if self.cursor_distance < 260 and self.clock - self.cursor_moved < 0.6:
             return 50
+        if self.state == "tucked":
+            return 250
         return 150 if self.away < 30 else 250
 
     def step(self, dt):
@@ -959,14 +1034,14 @@ class Buddy(QWidget):
         if self.clock >= self.next_puff:
             self.next_puff = self.clock + 1.6
             self.rig.burst("zzz", 1, x=58, y=-74)
-        if not self.napping and self.desktop.idle_seconds() < 1:
+        if not self.napping and not self.menu and self.desktop.idle_seconds() < 1:
             self.wake()
 
     def step_hang(self, _dt):
         if self.clock >= self.next_puff:
             self.next_puff = self.clock + 1.8
             self.rig.burst("zzz", 1, x=60, y=-62)
-        if self.desktop.idle_seconds() < 1:
+        if not self.menu and self.desktop.idle_seconds() < 1:
             self.wake()
 
     def settle(self):
@@ -981,13 +1056,14 @@ class Buddy(QWidget):
         """Pick a mood and joint targets for whatever is going on."""
         rig, info = self.rig, self.info
         plugged = info["plugged"]
-        grounded = self.state in ("stand", "walk", "sleep")
+        grounded = (self.state in ("stand", "walk", "sleep")
+                    or self.state == "wait" and not self.hovering)
         low = info["percent"] <= 20 and not plugged
         rig.asleep, rig.dizzy = self.state in ("sleep", "hang"), self.state == "dizzy"
         droop = 14 if low else 0
         aim = dict(lean=0, spin=0, squash=0, hop=0, turn=0, nod=0, tilt=0, ear_l=-droop,
                    ear_r=droop, swing=0, spread=0, power=0, tuck=0,
-                   pat=0, point=0, fan=0, hang=0,
+                   pat=0, point=0, fan=0, hang=0, away=0,
                    glow=1 if plugged else 0, plug=1 if plugged and grounded else 0)
         mood = "worried" if low or self.offline or self.hot else "drowsy" if self.night else "calm"
         rig.flap_rate = 3.0
@@ -1069,6 +1145,18 @@ class Buddy(QWidget):
         elif self.state == "hang":
             aim.update(spin=180, hang=1, ear_l=-8, ear_r=8, turn=0)
             mood = "asleep"
+        elif self.state == "wait":
+            mood = self.pose_wait(aim)
+        elif self.state == "tucked":
+            low_now = low and self.clock < self.message_until
+            near = abs(cursor.x()) < 70 * self.scale and -110 * self.scale < cursor.y() < 40 * self.scale
+            if near or low_now:
+                self.peeking = self.clock
+            # Stays up a moment longer, so the sign doesn't flicker at the edge of his head.
+            peek = self.peeking is not False and self.clock - self.peeking < 0.5
+            aim.update(away=0 if peek else 1, glow=0, plug=0, tilt=aim["turn"] * 5,
+                       hop=7 if peek else 0)
+            mood = "worried" if low else "happy" if peek else "drowsy" if self.night else "calm"
 
         if self.state == "stand":
             if self.perch.window is not None:  # surf the window he's standing on
@@ -1121,6 +1209,20 @@ class Buddy(QWidget):
                     rig.burst("crumb", x=random.uniform(-6, 6), y=-58)
         big, small, icon = self.sign_text()
         rig.show(big, small, info["percent"], icon)
+
+    def pose_wait(self, aim):
+        """The menu is open: a little flourish, then he shows it to you."""
+        way = 1 if self.menu_side else -1
+        t = (self.clock - self.since) / 0.55
+        if t < 1:
+            swell = math.sin(math.pi * t)
+            aim.update(hop=16 * swell, spread=swell, tilt=-way * 8 * swell, ear_l=10, ear_r=-10)
+        if t > 0.35:
+            aim.update(point=way, turn=way * 0.6, swing=-way * 5)
+        if self.hovering:
+            aim.update(spread=1, tuck=0.8, power=0.7, hop=0)
+            self.rig.flap_rate = 3.6
+        return "happy"
 
     def point_at_panel(self, aim):
         way = 1 if self.panel.geometry().center().x() > self.feet.x() else -1
@@ -1241,8 +1343,12 @@ class Buddy(QWidget):
         self.rig.paint(p)
 
     # --- mouse ----------------------------------------------------------
-    def contextMenuEvent(self, event):
-        self.show_menu(event.globalPos())
+    def contextMenuEvent(self, _event):
+        self.show_menu()
+
+    def enterEvent(self, _event):
+        if self.state == "tucked":  # look up straight away
+            self.timer.setInterval(16)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
@@ -1324,6 +1430,9 @@ class Buddy(QWidget):
         if self.state in ("sleep", "hang"):
             self.wake()
             return
+        if self.state == "tucked":
+            self.come_out()
+            return
         self.rig.kick(squash=-6.5, swing=random.choice((-110, 110)))
         self.rig.burst("spark", 18)
         if self.state == "stand":
@@ -1345,10 +1454,43 @@ class Buddy(QWidget):
         self.say("I'm right here!")
         self.last_push = self.clock
         self.rig.burst("spark", 18)
-        if self.state in ("sleep", "hang"):
+        if self.state == "tucked":
+            self.come_out()
+        elif self.state in ("sleep", "hang"):
             self.wake()
         elif self.state == "stand" and self.act in (None, *FIDGETS):
             self.do("wake", 1.2)
+
+    # --- hiding in the corner -------------------------------------------
+    def corner(self):
+        """The nearest bottom corner."""
+        floor = self.floor()
+        middle = (floor.left + floor.right) / 2
+        return QPointF(floor.right if self.feet.x() >= middle else floor.left, floor.y)
+
+    def minimize(self):
+        """Fly to the corner and duck down until only his eyes show."""
+        self.interrupt()
+        self.bug.hide()
+        if self.panel.opened:
+            self.panel.pop_close()
+        self.perch = self.floor()
+        self.launch(crouch=False, x=self.corner().x(), then=lambda: self.go("tucked"))
+
+    def step_tucked(self, _dt):
+        corner = self.corner()
+        t = min((self.clock - self.since) / 0.45, 1)
+        sink = t * t * (2.7 * t - 1.7)  # rises a little first, then ducks
+        self.feet = corner + QPointF(0, DIP * self.scale * sink)
+
+    def come_out(self):
+        self.perch = self.floor()
+        if self.settings.get("stay") and self.settings.get("feet"):
+            x, y = self.settings["feet"]
+            self.perch = Perch(None, x, x, y, 0)
+        self.say("I'm back!", 2.5)
+        self.launch(crouch=False)
+        self.rig.burst("spark", 14)
 
     # --- settings from the panel ----------------------------------------
     def limit_changed(self, mode):
@@ -1357,9 +1499,14 @@ class Buddy(QWidget):
 
     def set_stay(self, stay):
         self.settings["stay"] = stay
-        self.settings["feet"] = [self.feet.x(), self.feet.y()]
+        spot = self.corner() if self.state == "tucked" else self.feet
+        self.settings["feet"] = [spot.x(), spot.y()]
         battery.save_settings(self.settings)
-        if not stay:
+        if self.state == "tucked":
+            return
+        if self.state == "wait":  # the menu is still open, so go when it closes
+            self.relaunch = not stay
+        elif not stay:
             self.perch = self.floor()
             self.launch()
 
