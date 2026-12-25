@@ -2,6 +2,7 @@
 
 Run from the project folder:  python3 -m unittest discover tests
 """
+import math
 import os
 import random
 import sys
@@ -12,8 +13,9 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import QObject, QPointF, pyqtSignal  # noqa: E402
-from PyQt6.QtGui import QImage, QPainter  # noqa: E402
+from PyQt6.QtCore import QObject, QPoint, QPointF, Qt, pyqtSignal  # noqa: E402
+from PyQt6.QtGui import QCursor, QImage, QPainter  # noqa: E402
+from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 import battery  # noqa: E402
@@ -281,6 +283,98 @@ class VoltTest(unittest.TestCase):
         self.run_for(5)
         self.battery.update(status="Not charging", percent=80)
         self.assertTrue({"So full!", "belly"} <= self.signs_during(6))
+
+    def test_every_trick_ends_where_it_began(self):
+        self.window()
+        self.run_for(6)
+        self.volt.next_walk = 1e9
+        for trick in ("flip", "whirl", "toss", "loop"):
+            self.run_for(2)
+            spot = QPointF(self.volt.feet)
+            self.volt.do_trick(trick)
+            self.assertIn("tada", self.signs_during(3))
+            self.assertEqual(self.volt.feet, spot)
+            self.assertLess(abs(self.volt.rig.value["spin"]), 5)
+            self.assertEqual((self.volt.rig.whirl, self.volt.rig.toss), (0, 0))
+
+    def test_feeding_him_a_bug(self):
+        self.run_for(3)
+        self.volt.release_bug()
+        self.run_for(1)
+        self.volt.bug.held = True
+        self.volt.bug.spot = self.volt.feet - QPointF(0, 62)
+        self.assertTrue({"Yum!", "munch"} <= self.signs_during(3))
+        self.assertFalse(self.volt.bug.isVisible())
+        self.assertEqual(battery.load_settings()["bugs_eaten"], 1)
+
+    def test_catches_a_bug_you_ignore(self):
+        self.run_for(3)
+        self.volt.release_bug()
+        seen = self.run_for(20)
+        self.assertTrue({"hunt", "snack"} <= set(seen))
+        self.assertFalse(self.volt.bug.isVisible())
+        self.assertEqual(self.volt.feet.y(), self.area.bottom() + 1)
+
+    def test_chase_keeps_its_distance_and_goes_home(self):
+        self.run_for(3)
+        mouse = [400.0, 300.0]
+        buddy.QCursor = type("Mouse", (), {"pos": staticmethod(lambda: QPoint(*map(int, mouse)))})
+        self.addCleanup(setattr, buddy, "QCursor", QCursor)
+        self.volt.start_chase()
+        near = []
+
+        def wander(t):
+            mouse[0] = 400 + 90 * math.sin(t)
+            if t > 1.5:
+                near.append(abs(self.volt.feet.x() - mouse[0]))
+        self.run_for(7, each=wander)
+        self.assertGreater(min(near), 62)  # half his width, so he never covers the pointer
+        self.assertIn("Got you!", self.signs_during(3))
+        self.run_for(6)
+        self.assertEqual(self.volt.feet.y(), self.area.bottom() + 1)
+
+    def test_only_bored_when_allowed(self):
+        self.run_for(1)
+        self.volt.last_attention = -buddy.BORED_AFTER
+        self.volt.cursor_moved = self.volt.clock
+        self.assertTrue(self.volt.bored())
+        for name in ("quiet", "stay"):
+            self.volt.settings[name] = True
+            self.assertFalse(self.volt.bored())
+            self.volt.settings[name] = False
+        self.volt.night = True
+        self.assertFalse(self.volt.bored())
+
+    def test_nap_lasts_until_clicked(self):
+        self.run_for(3)
+        self.volt.nap()
+        self.run_for(5)
+        self.assertEqual(self.volt.state, "sleep")
+        self.volt.clicked()
+        self.run_for(1)
+        self.assertEqual(self.volt.state, "stand")
+        self.assertFalse(self.volt.panel.opened)
+
+    def test_click_opens_panel_but_double_click_does_a_trick(self):
+        self.run_for(3)
+        spot = QPoint(145, 150)
+        left = Qt.MouseButton.LeftButton
+        QTest.mouseClick(self.volt, left, pos=spot)
+        self.run_for(0.4)
+        self.assertTrue(self.volt.panel.opened)
+        self.volt.panel.pop_close()
+        self.run_for(1)
+        QTest.mouseClick(self.volt, left, pos=spot)
+        QTest.mouseDClick(self.volt, left, pos=spot)
+        self.run_for(0.4)
+        self.assertEqual(self.volt.state, "trick")
+        self.assertFalse(self.volt.panel.opened)
+
+    def test_wont_quit_while_changing_the_limit(self):
+        self.volt.panel.job = object()
+        self.volt.leave()
+        self.assertEqual(self.volt.message[0], "One moment")
+        self.volt.panel.job = None
 
     def test_does_nothing_while_the_screen_is_off_or_locked(self):
         self.run_for(1)

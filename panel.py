@@ -217,6 +217,7 @@ class Panel(QWidget):
         login.toggled.connect(self.set_autostart)
         leave = QPushButton("Quit")
         leave.clicked.connect(self.quit_clicked)
+        self.stay = stay
         row.addWidget(stay)
         row.addWidget(login)
         row.addStretch()

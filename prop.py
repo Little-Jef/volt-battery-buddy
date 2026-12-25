@@ -2,7 +2,7 @@
 import math
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QWidget
 
 
@@ -81,3 +81,83 @@ class Stick(QWidget):
         p.setPen(QPen(QColor("#8be9fd"), 2))
         p.drawLine(QPointF(-5, -23), QPointF(5, -23))
         p.drawLine(QPointF(-5, -18), QPointF(5, -18))
+
+
+class Bug(QWidget):
+    """A firefly that hovers about. Drag it to Volt to feed him."""
+
+    SIZE = 60
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowStaysOnTopHint
+                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setWindowTitle("Volt's bug")
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.home, self.spot = QPointF(), QPointF()
+        self.age = self.alone = 0.0
+        self.held = False
+
+    def appear(self, spot):
+        self.home, self.spot = QPointF(spot), QPointF(spot)
+        self.age = self.alone = 0.0
+        self.held = False
+        self.place()
+        self.show()
+
+    def place(self):
+        self.move(round(self.spot.x() - self.SIZE / 2), round(self.spot.y() - self.SIZE / 2))
+
+    def step(self, dt):
+        if not self.isVisible():
+            return
+        self.age += dt
+        if not self.held:
+            self.alone += dt
+            drift = QPointF(26 * math.sin(self.age * 1.7), 15 * math.sin(self.age * 2.9))
+            self.spot += (self.home + drift - self.spot) * min(dt * 6, 1)
+            self.place()
+        self.update()
+
+    def mousePressEvent(self, _event):
+        self.held = True
+
+    def mouseMoveEvent(self, event):
+        if self.held:
+            self.spot = self.home = event.globalPosition()
+            self.place()
+
+    def mouseReleaseEvent(self, _event):
+        self.held, self.alone = False, 0.0
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(self.SIZE / 2, self.SIZE / 2)
+        size = min(self.age * 5, 1)
+        p.scale(size, size)
+        glow = QRadialGradient(QPointF(0, 5), 27)
+        shine = 120 + int(50 * math.sin(self.age * 5))
+        glow.setColorAt(0, QColor(241, 250, 140, shine))
+        glow.setColorAt(1, QColor(241, 250, 140, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(0, 5), 27, 27)
+        beat = 25 * math.sin(self.age * 70)
+        p.setBrush(QColor(230, 240, 255, 150))
+        for side in (-1, 1):
+            p.save()
+            p.translate(side * 3, -3)
+            p.rotate(side * (48 + beat))
+            p.drawEllipse(QPointF(0, -8), 4, 9)
+            p.restore()
+        p.setBrush(QColor("#f1fa8c"))
+        p.drawEllipse(QPointF(0, 6), 5.5, 7)
+        p.setBrush(QColor("#44475a"))
+        p.drawEllipse(QPointF(0, -3), 5, 4.5)
+        p.setBrush(QColor("#f8f8f2"))
+        p.drawEllipse(QPointF(-2, -4), 1.5, 1.7)
+        p.drawEllipse(QPointF(2, -4), 1.5, 1.7)

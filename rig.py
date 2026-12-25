@@ -118,6 +118,8 @@ class Rig:
         self.blink_at, self.blink = 2.0, 0.0
         self.dizzy = self.asleep = False
         self.shake = 0.0
+        self.whirl = 0.0         # pirouette, in turns
+        self.toss = 0.0          # sign thrown up and caught, 0 to 1
         self.page = self.next_page = ("", "", 0, "")  # big text, small text, battery percent, icon
         self.flip = 1.0
         self.moving = False
@@ -175,6 +177,8 @@ class Rig:
             angle, distance = r(0, math.tau), r(58, 84)
             x, y, life = math.cos(angle) * distance, y + math.sin(angle) * distance, r(0.6, 0.9)
             vx, vy = -x / life * 0.8, (-60 - y) / life * 0.8
+        elif kind == "crumb":
+            vx, vy, life = r(-70, 70), r(-60, 10), r(0.35, 0.6)
         else:  # sweat
             vx, vy, life = r(-12, 12), r(20, 40), 0.7
         return {"kind": kind, "x": x, "y": y, "vx": vx, "vy": vy, "life": life, "age": 0.0,
@@ -217,13 +221,13 @@ class Rig:
             p["age"] += dt
             p["x"] += p["vx"] * dt
             p["y"] += p["vy"] * dt
-            if p["kind"] == "spark":
+            if p["kind"] in ("spark", "crumb"):
                 p["vy"] += 420 * dt
         self.particles = [p for p in self.particles if p["age"] < p["life"]]
 
     def busy(self):
         """Whether anything is moving enough to need smooth drawing."""
-        if self.blink > 0 or self.flip < 1 or self.shake > 0 or self.stride is not None:
+        if self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0 or self.stride is not None:
             return True
         if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
             return True
@@ -287,7 +291,8 @@ class Rig:
         p.translate(0, -MIDDLE)
         p.rotate(v["lean"])
         squash = clamp(v["squash"] + breath * (0.022 if self.asleep else 0.010), -0.38, 0.2)
-        p.scale(1 - squash * 0.62, 1 + squash)
+        width = math.cos(math.tau * self.whirl)  # narrows and widens as he spins round
+        p.scale((1 - squash * 0.62) * math.copysign(max(abs(width), 0.12), 1), 1 + squash)
 
         if part != "sign":
             self.paint_cable(p, v)
@@ -576,6 +581,9 @@ class Rig:
         p.translate(math.sin(math.radians(v["swing"])) * 8, -121 - breath * 0.8)
         p.rotate(v["swing"])
         p.translate(0, -28)
+        if self.toss:
+            p.translate(0, -24 * math.sin(math.pi * self.toss))
+            p.scale(1, max(abs(math.cos(math.tau * 1.5 * self.toss)), 0.05))  # like a coin
         p.rotate(180 * v["hang"])
         p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
         if self.sign_of != self.page:
@@ -693,6 +701,9 @@ class Rig:
             elif q["kind"] == "charge":
                 p.setBrush(faded(YELLOW, math.sin(math.pi * t)))
                 p.drawEllipse(at, 2.4 * size, 2.4 * size)
+            elif q["kind"] == "crumb":
+                p.setBrush(faded(YELLOW, fade))
+                p.drawEllipse(at, 2.6 * size, 2.6 * size)
             elif q["kind"] == "heart":
                 s = 7 * size * min(t * 6, 1)
                 at += QPointF(math.sin(q["age"] * 4) * 4, 0)
