@@ -24,23 +24,38 @@ CALL = Path("/proc/acpi/call")
 BATTERY = Path("/sys/class/power_supply/BAT1")
 
 
+def split_reply(reply):
+    """Split "[0x0, {0x84, 0x01}, 0x3]" into its items, as numbers.
+
+    The firmware mixes plain numbers with {little-endian byte lists}: reading gives
+    mostly numbers, while writing echoes our own request back as bytes.
+    """
+    if not re.fullmatch(r"\[.*\]", reply):
+        sys.exit(f"Unexpected firmware reply: {reply}")
+    items = []
+    for number, data in re.findall(r"(0x[0-9a-fA-F]+)(?![^{]*\})|\{([^}]*)\}", reply):
+        items.append(int(number, 16) if number else
+                     int.from_bytes(bytes(int(b, 16) for b in data.split(",") if b.strip()), "little"))
+    if len(items) != 6:
+        sys.exit(f"Unexpected firmware reply: {reply}")
+    return items
+
+
 def firmware(action, value=0):
     """Call the setting and return the value field of the firmware's reply."""
     args = (action, BATTERY_CHARGE_MODE, value, 0, 0, 0)
     # The firmware wants each argument as a 4-byte little-endian buffer.
     CALL.write_text(" ".join([METHOD] + ["b" + a.to_bytes(4, "little").hex() for a in args]))
     reply = CALL.read_text().strip("\0\n ")
-    match = re.match(r"\[(0x[0-9a-fA-F]+), [^,{]+, (0x[0-9a-fA-F]+|\{[^}]*\})", reply)
-    if not match:
-        sys.exit(f"Unexpected firmware reply: {reply}")
-    code = (int(match[1], 16) >> 8) & 0xFF
+    items = split_reply(reply)
+    code = (items[0] >> 8) & 0xFF
     if code:
         sys.exit(f"Firmware refused: {ERRORS.get(code, hex(code))}")
-    return match[2]
+    return items[2]
 
 
 def read_mode():
-    return int(firmware(READ), 16) & 0xFF
+    return firmware(READ) & 0xFF
 
 
 def main():
