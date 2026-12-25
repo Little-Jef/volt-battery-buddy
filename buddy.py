@@ -1,36 +1,43 @@
 #!/usr/bin/env python3
 """Volt: a little bat who lives on your desktop and holds up your battery status.
 
-Run:  python3 buddy.py        Click Volt for the panel, or drag to move.
+Run:  python3 buddy.py
+Click Volt for the panel, drag or throw him, or stroke his head with the mouse.
+
+This file decides what Volt does. rig.py is how he looks and moves, desktop.py
+is what he can sense about your windows, and panel.py is the pop-up.
 """
 import math
 import random
-import re
 import signal
 import sys
 import time
+from collections import deque, namedtuple
 
-from PyQt6.QtCore import QLockFile, QPointF, QProcess, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPen, QRegion
+from PyQt6.QtCore import QLockFile, QPointF, Qt, QTimer
+from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
+from desktop import Desktop
 from panel import Panel
+from rig import Rig, clamp
 
-W, H = 150, 176
-POP_TIME = 0.55  # seconds the click bounce lasts
-SLEEP_AFTER = 180  # seconds without mouse movement
-BODY, WING, DARK = QColor("#bd93f9"), QColor("#7d5fc0"), QColor("#21222c")
+SIZE = 290                 # the invisible canvas Volt is drawn on
+FEET = QPointF(145, 205)   # where his feet are on that canvas
+HEADROOM = 206             # space he needs above a window to stand on it
+HALF = 62                  # half the width of his sign
+SLEEP_AFTER = 180          # seconds without mouse or keyboard
+GRAVITY = 2600
+SLIP_SPEED = 2600          # how fast a window must be yanked to throw him off
+PET_DISTANCE = 170         # how much stroking counts as petting
 
-# Reports the window you're using, so Volt can perch on it.
-WINDOW_QUERY = ('w=$(xdotool getactivewindow) && xwininfo -id "$w" && '
-                'xprop -id "$w" _NET_FRAME_EXTENTS _NET_WM_STATE _NET_WM_WINDOW_TYPE')
+# Things he does now and then while standing around, and how long they take.
+FIDGETS = {"look_left": 1.7, "look_right": 1.7, "ear_flick": 0.5, "stretch": 2.0,
+           "hop": 0.6, "read_sign": 1.8, "ruffle": 0.9}
 
-
-def cpu_times():
-    with open("/proc/stat") as f:
-        numbers = [int(n) for n in f.readline().split()[1:9]]
-    return sum(numbers), numbers[3] + numbers[4]
+# window is None for the bottom of the screen; origin is the window's own left edge
+Perch = namedtuple("Perch", "window left right y origin")
 
 
 class Buddy(QWidget):
@@ -41,163 +48,523 @@ class Buddy(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Volt")
-        self.setFixedSize(W, H)
-        # Only Volt and the sign catch clicks. The empty corners let them through.
-        self.setMask(QRegion(10, 0, 130, 62).united(QRegion(0, 62, W, H - 62)))
+        self.setFixedSize(SIZE, SIZE)
+        self.setMouseTracking(True)
 
+        self.desktop = Desktop()
+        self.desktop.catch_clicks_in(int(self.winId()), [
+            (FEET.x() - 64, FEET.y() - 181, 128, 60),   # the sign
+            (FEET.x() - 50, FEET.y() - 121, 100, 124)])  # Volt
         self.settings = battery.load_settings()
         self.info = battery.read()
-        battery.log_health(self.info["health"])
-        self.action = "idle"  # idle, walk, fly, drag or sleep
-        self.message, self.message_until = "", 0
-        self.next_walk = time.time() + 5
-        self.cursor, self.cursor_moved = QCursor.pos(), time.time()
-        self.cpu, self.cpu_last = 0.0, cpu_times()
-        self.grab_at = None
-        self.dragged = False
-        self.fly_from = self.fly_to = QPointF()
-        self.fly_start = self.fly_time = 0
-        self.walk_to = 0
+
+        self.rig = Rig()
+        self.clock = 0.0
+        self.state, self.since = "stand", 0.0
+        self.act, self.act_start, self.act_time = None, 0.0, 0.0
+        self.message, self.message_until = "", 0.0
+        self.next_act, self.next_walk = 3.0, 8.0
+        self.next_watch = self.next_sense = 0.0
+        self.velocity = QPointF()
+        self.offset = 0.0          # how far along the window he's standing
+        self.walk_to = 0.0
+        self.route = None          # start, height and duration of the current flight
+        self.candidate, self.candidate_since = None, 0.0
+        self.held_by, self.dragged, self.trail = None, False, deque(maxlen=8)
+        self.stroke, self.petted_until, self.next_heart = 0.0, 0.0, 0.0
+        self.stroke_at = None
+        self.last_ride = None
         self.warned_low = False
-        self.popped = 0  # when Volt was last clicked
+        self.next_puff = self.next_log = 0.0
 
         self.perch = self.floor()
-        spot = self.settings.get("spot")
-        if self.settings.get("stay") and spot:
-            self.move_inside(*spot)
-        else:
-            self.move(self.perch[1], self.perch[2])
+        self.feet = QPointF(self.perch.right, self.perch.y)
+        if self.settings.get("stay") and self.settings.get("feet"):
+            self.feet = self.on_screen(QPointF(*self.settings["feet"]))
+        self.before = QPointF(self.feet)
+        self.place()
 
         self.panel = Panel(self.settings)
         self.panel.limit_changed.connect(self.limit_changed)
         self.panel.stay_changed.connect(self.set_stay)
         self.panel.quit_clicked.connect(QApplication.quit)
 
-        self.query = QProcess(self)
-        self.query.finished.connect(self.window_found)
-        self.frames = QTimer(self, timeout=self.tick)
-        self.frames.start(40)
-        self.sensors = QTimer(self, timeout=self.sense)
-        self.sensors.start(2000)
         self.say("Hi! I'm Volt")
+        self.do("wake", 1.2)
+        self.last_tick = time.monotonic()
+        self.timer = QTimer(self, timeout=self.tick)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.start(16)
 
-    # --- where to stand -------------------------------------------------
+    # --- places to stand ------------------------------------------------
     def area(self):
         return QApplication.primaryScreen().availableGeometry()
 
     def floor(self):
         a = self.area()
-        return a.left(), a.right() - W, a.bottom() - H + 1
+        return Perch(None, a.left() + HALF, a.right() - HALF, a.bottom() + 1, 0)
 
-    def move_inside(self, x, y):
+    def on_screen(self, spot):
         a = self.area()
-        self.move(int(min(max(x, a.left()), a.right() - W)),
-                  int(min(max(y, a.top()), a.bottom() - H + 1)))
+        return QPointF(clamp(spot.x(), a.left() + HALF, a.right() - HALF),
+                       clamp(spot.y(), a.top() + HEADROOM - 20, a.bottom() + 1))
 
-    def window_found(self, code, _status):
-        text = bytes(self.query.readAllStandardOutput()).decode(errors="replace")
-        if code or "_NET_WM_WINDOW_TYPE_NORMAL" not in text:
-            return
-        self.setVisible("_NET_WM_STATE_FULLSCREEN" not in text)
-        if self.settings.get("stay") or self.action == "drag" or self.panel.isVisible():
-            return
-        perch = self.floor()
-        if "MAXIMIZED_VERT" not in text:
-            x, y, width = (int(re.search(rf"{k}:\s+(-?\d+)", text)[1])
-                           for k in ("Absolute upper-left X", "Absolute upper-left Y", "Width"))
-            frame = re.search(r"FRAME_EXTENTS\(CARDINAL\) = \d+, \d+, (\d+)", text)
-            top = y - (int(frame[1]) if frame else 0) - H + 5
-            a = self.area()
-            left, right = max(x, a.left()), min(x + width, a.right()) - W
-            if top >= a.top() and top < perch[2] and right - left > 40:
-                perch = (left, right, top)
-        if any(abs(a - b) > 4 for a, b in zip(perch, self.perch)):
-            self.perch = perch
-            self.fly_home()
+    def perch_on(self, window):
+        """The top edge of a window, or None if Volt doesn't fit there."""
+        a = self.area()
+        left = max(window.x, a.left()) + HALF
+        right = min(window.x + window.width, a.right()) - HALF
+        fits = (window.kind == "normal" and not window.maximized and not window.fullscreen
+                and a.top() + HEADROOM <= window.y <= a.bottom() - 20 and right - left >= 20)
+        return Perch(window.id, left, right, window.y, window.x) if fits else None
 
-    def fly_home(self):
-        left, right, y = self.perch
-        self.fly_from = QPointF(self.pos())
-        self.fly_to = QPointF(min(max(self.x(), left), right), y)
-        gap = self.fly_to - self.fly_from
-        self.fly_time = min(max(math.hypot(gap.x(), gap.y()) / 600, 0.4), 1.8)
-        self.fly_start = time.time()
-        self.action = "fly"
+    def landing_spot(self):
+        return QPointF(clamp(self.feet.x() if self.route is None else self.route[3],
+                             self.perch.left, self.perch.right), self.perch.y)
 
-    # --- noticing what the computer is doing ----------------------------
+    def place(self):
+        """Move the canvas so Volt's feet land in the right spot."""
+        self.move(round(self.feet.x() - FEET.x()),
+                  max(round(self.feet.y() - FEET.y()), self.area().top()))
+
+    # --- changing what he's doing ---------------------------------------
+    def go(self, state):
+        self.state, self.since = state, self.clock
+        if state != "walk":
+            self.rig.stride = None
+
+    def do(self, act, seconds):
+        self.act, self.act_start, self.act_time = act, self.clock, seconds
+
     def say(self, text, seconds=4):
-        self.message, self.message_until = text, time.time() + seconds
+        self.message, self.message_until = text, self.clock + seconds
 
+    def launch(self, crouch=True):
+        self.act = None
+        self.route = None
+        self.go("crouch")
+        if not crouch:
+            self.take_off()
+
+    def take_off(self):
+        gap = self.landing_spot() - self.feet
+        distance = math.hypot(gap.x(), gap.y())
+        self.route = (QPointF(self.feet), 40 + min(distance * 0.28, 170),
+                      clamp(0.45 + distance / 900, 0.6, 2.1), self.feet.x())
+        self.go("fly")
+        self.rig.kick(squash=3.2)
+        self.rig.burst("dust", 5, y=-2)
+
+    def land(self):
+        self.route = None
+        self.feet = self.landing_spot()
+        self.offset = self.feet.x() - self.perch.origin
+        self.last_ride = None
+        self.go("stand")
+        self.rig.kick(squash=-5.5, swing=random.choice((-90, 90)), nod=-60)
+        self.rig.burst("dust", 8, y=-2)
+        self.next_walk = self.clock + random.uniform(6, 18)
+        self.next_act = self.clock + random.uniform(2, 5)
+
+    def tumble(self, velocity):
+        self.act = None
+        self.go("tumble")
+        self.velocity = QPointF(clamp(velocity.x(), -2600, 2600), clamp(velocity.y(), -2200, 2200))
+        self.bounces = 0
+
+    # --- noticing things ------------------------------------------------
     def sense(self):
         old, self.info = self.info, battery.read()
         if self.info["plugged"] != old["plugged"]:
-            self.say("Yum, power!" if self.info["plugged"] else "Unplugged!")
+            if self.info["plugged"]:
+                self.say("Yum, power!")
+                self.do("zap", 0.6)
+                self.rig.shake = 0.5
+                self.rig.burst("spark", 22)
+                self.rig.kick(squash=3, ear_l=-500, ear_r=500, spread=9)
+            else:
+                self.say("Unplugged!")
+                self.do("unplugged", 1.6)
+                self.rig.kick(squash=2, swing=120)
         if self.info["status"] == "Not charging" and old["status"] == "Charging":
             self.say("Charging paused")
+            self.do("bliss", 2)
         low = self.info["percent"] <= 20 and not self.info["plugged"]
         if low and not self.warned_low:
             self.say("Feed me!", 10)
         self.warned_low = low
-        total, idle = cpu_times()
-        spent = total - self.cpu_last[0]
-        if spent:
-            self.cpu = 1 - (idle - self.cpu_last[1]) / spent
-        self.cpu_last = (total, idle)
-        battery.log_health(self.info["health"])
-        if self.panel.isVisible():
+        if self.clock >= self.next_log:
+            self.next_log = self.clock + 600
+            battery.log_health(self.info["health"])
+        if self.panel.opened:
             self.panel.refresh(self.info)
-        if self.query.state() == QProcess.ProcessState.NotRunning:
-            self.query.start("sh", ["-c", WINDOW_QUERY])
 
-    def limit_changed(self, mode):
-        self.say("Auto limit" if mode == "auto" else f"Limit: {mode}%")
+    def watch(self):
+        """Follow the window you're using, and notice when you go away."""
+        window = self.desktop.active()
+        if window:
+            hide = window.fullscreen
+            if hide == self.isVisible():
+                self.setVisible(not hide)
+        away = self.desktop.idle_seconds() > SLEEP_AFTER
+        if away and self.state == "stand" and not self.panel.opened:
+            self.act = None
+            self.go("sleep")
+        if (self.state not in ("stand", "walk") or self.settings.get("stay")
+                or self.panel.opened or self.act in ("zap", "unplugged")):
+            return
+        if window and window.kind == "other":  # a dialog or menu: stay put
+            return
+        wanted = (self.perch_on(window) if window and window.kind == "normal" else None)
+        wanted = wanted or self.floor()
+        if wanted.window == self.perch.window:
+            if wanted.window is None and wanted != self.perch:  # the screen changed size
+                self.perch = wanted
+                self.launch()
+            return
+        if self.candidate != wanted.window or self.candidate_since is None:
+            self.candidate, self.candidate_since = wanted.window, self.clock
+        elif self.clock - self.candidate_since > 0.6:  # don't flit about during Alt+Tab
+            self.candidate_since = None
+            self.perch = wanted
+            self.launch()
 
-    def set_stay(self, stay):
-        self.settings["stay"] = stay
-        self.settings["spot"] = [self.x(), self.y()]
-        battery.save_settings(self.settings)
-        self.next_walk = time.time() + 5
-        if not stay:
-            self.fly_home()
+    def ride(self, dt):
+        """Stay on a window while it moves. Returns False if he comes off."""
+        if self.perch.window is None or self.settings.get("stay"):
+            return True
+        window = self.desktop.window(self.perch.window)
+        spot = self.perch_on(window) if window else None
+        if spot is None:  # closed, minimized, maximized, or no room left
+            self.perch = self.floor()
+            self.rig.kick(squash=3, ear_l=-400, ear_r=400)
+            self.do("startled", 0.4)
+            self.go("shock")
+            return False
+        now = (window.x, window.y)
+        if self.last_ride:
+            vx, vy = (now[0] - self.last_ride[0]) / dt, (now[1] - self.last_ride[1]) / dt
+            if math.hypot(vx, vy) > SLIP_SPEED:
+                self.last_ride = None
+                self.say("Whoa!", 2)
+                self.tumble(QPointF(vx * 0.35, -500))
+                return False
+        self.last_ride = now
+        self.perch = spot
+        self.feet = QPointF(clamp(spot.origin + self.offset, spot.left, spot.right), spot.y)
+        return True
 
-    # --- animation ------------------------------------------------------
+    # --- time -----------------------------------------------------------
     def tick(self):
-        now = time.time()
-        cursor = QCursor.pos()
-        if cursor != self.cursor:
-            self.cursor, self.cursor_moved = cursor, now
-        if self.action == "fly":
-            t = min((now - self.fly_start) / self.fly_time, 1)
-            ease = t * t * (3 - 2 * t)
-            at = self.fly_from + (self.fly_to - self.fly_from) * ease
-            self.move(int(at.x()), int(at.y() - 30 * math.sin(math.pi * t)))
-            if t >= 1:
-                self.action, self.next_walk = "idle", now + random.uniform(6, 20)
-        elif self.action == "walk":
-            step = self.walk_to - self.x()
-            self.move(self.x() + max(-2, min(2, step)), self.y())
-            if abs(step) <= 2 or self.panel.isVisible():
-                self.action, self.next_walk = "idle", now + random.uniform(8, 25)
-        elif self.action in ("idle", "sleep"):
-            if now - self.cursor_moved > SLEEP_AFTER:
-                self.action = "sleep"
-            elif self.action == "sleep":
-                self.action = "idle"
-            elif (now > self.next_walk and not self.settings.get("stay")
-                  and not self.panel.isVisible()):
-                left, right, _y = self.perch
-                self.walk_to = int(min(max(self.x() + random.randint(-260, 260), left), right))
-                self.action = "walk"
-        # Draw less often when standing still, to save the battery we're watching.
-        pace = {"idle": 150, "sleep": 600}.get(self.action, 40)
-        if now - self.popped < POP_TIME + 0.1:
-            pace = 16
-        if self.frames.interval() != pace:
-            self.frames.setInterval(pace)
-        self.update()
+        now = time.monotonic()
+        dt, self.last_tick = min(now - self.last_tick, 0.25), now
+        self.step(max(dt, 0.001))
+        pace = self.pace()
+        if self.timer.interval() != pace:
+            self.timer.setInterval(pace)
+        if self.isVisible():
+            self.update()
+
+    def pace(self):
+        """Milliseconds between frames. Slower when little is moving, to save battery."""
+        if not self.isVisible():
+            return 500
+        saving = self.info["percent"] <= 20 and not self.info["plugged"]
+        if self.state not in ("stand", "sleep") or self.held_by is not None or self.rig.busy():
+            return 33 if saving else 16
+        if self.last_ride and self.velocity.manhattanLength() > 5:
+            return 16
+        if self.state == "sleep":
+            return 125
+        if self.act or self.clock < self.petted_until or self.rig.value["glow"] > 0.5:
+            return 40
+        near = QPointF(QCursor.pos()) - self.feet
+        return 40 if math.hypot(near.x(), near.y() + 70) < 320 else 100
+
+    def step(self, dt):
+        self.clock += dt
+        if self.clock >= self.next_sense:
+            self.next_sense = self.clock + 1
+            self.sense()
+        if self.clock >= self.next_watch:
+            self.next_watch = self.clock + (0.5 if self.state != "sleep" else 1.0)
+            self.watch()
+        getattr(self, "step_" + self.state)(dt)
+
+        moved = (self.feet - self.before) / dt
+        self.before = QPointF(self.feet)
+        change = moved - self.velocity
+        if self.state != "tumble":
+            self.velocity = moved
+        self.rig.moved(change.x(), change.y())
+        self.pose(dt)
+        self.rig.step(dt)
+        self.place()
+
+    def step_stand(self, dt):
+        if not self.ride(dt):
+            return
+        busy = self.panel.opened or self.clock < self.petted_until
+        if self.act and self.clock - self.act_start >= self.act_time:
+            self.act = None
+            self.next_act = self.clock + random.uniform(3, 9)
+        elif not self.act and not busy and self.clock > self.next_act:
+            act = random.choice(list(FIDGETS))
+            self.do(act, FIDGETS[act])
+            if act == "ear_flick":
+                self.rig.kick(**{random.choice(("ear_l", "ear_r")): random.choice((-420, 420))})
+            elif act == "hop":
+                self.rig.kick(squash=-3)
+        if not busy and not self.act and not self.settings.get("stay") \
+                and self.clock > self.next_walk and self.perch.right - self.perch.left > 60:
+            self.walk_to = clamp(self.feet.x() + random.choice((-1, 1)) * random.uniform(70, 280),
+                                 self.perch.left, self.perch.right)
+            self.go("walk")
+            self.rig.stride = 0.0
+
+    def step_walk(self, dt):
+        if not self.ride(dt):
+            return
+        gap = self.walk_to - self.feet.x()
+        ramp = min((self.clock - self.since) / 0.3, abs(gap) / 24, 1)
+        pace = 78 * max(ramp, 0.2)
+        if abs(gap) < 2 or self.panel.opened or self.clock < self.petted_until:
+            self.go("stand")
+            self.next_walk = self.clock + random.uniform(8, 24)
+            return
+        self.feet += QPointF(math.copysign(min(pace * dt, abs(gap)), gap), 0)
+        self.offset = self.feet.x() - self.perch.origin
+        self.rig.stride = (self.rig.stride + dt * pace / 36) % 1
+
+    def step_crouch(self, _dt):
+        if self.clock - self.since > 0.24:
+            self.take_off()
+
+    def step_shock(self, _dt):  # a cartoon pause in mid-air before he realizes
+        if self.clock - self.since > 0.4:
+            self.launch(crouch=False)
+
+    def step_fly(self, _dt):
+        if self.perch.window is not None:  # the window may move, or go, while he's on his way
+            window = self.desktop.window(self.perch.window)
+            self.perch = (self.perch_on(window) if window else None) or self.floor()
+        start, rise, duration, _x = self.route
+        t = min((self.clock - self.since) / duration, 1)
+        ease = t * t * (3 - 2 * t)
+        end = self.landing_spot()
+        lift_start, lift_end = start - QPointF(0, rise), end - QPointF(0, rise * 0.9)
+        u = 1 - ease
+        self.feet = (start * u ** 3 + lift_start * (3 * u * u * ease)
+                     + lift_end * (3 * u * ease * ease) + end * ease ** 3)
+        if t >= 1:
+            self.land()
+
+    def step_held(self, _dt):
+        pass  # the mouse is in charge
+
+    def step_tumble(self, dt):
+        a = self.area()
+        v = self.velocity
+        v.setY(v.y() + GRAVITY * dt)
+        v *= math.exp(-0.35 * dt)
+        self.feet += v * dt
+        left, right, bottom = a.left() + 45, a.right() - 45, a.bottom() + 1
+        if not left <= self.feet.x() <= right:
+            self.feet.setX(clamp(self.feet.x(), left, right))
+            v.setX(-v.x() * 0.55)
+            self.rig.kick(squash=2)
+            self.rig.burst("spark", 6, x=-40 if v.x() > 0 else 40)
+        if self.feet.y() < a.top() + 130:
+            self.feet.setY(a.top() + 130)
+            v.setY(abs(v.y()) * 0.4)
+        age = self.clock - self.since
+        if self.feet.y() >= bottom:
+            self.feet.setY(bottom)
+            hard = v.y()
+            self.rig.kick(squash=-clamp(hard / 170, 2, 7))
+            self.rig.burst("dust", 9, y=-2)
+            v.setY(-hard * 0.42)
+            v.setX(v.x() * 0.6)
+            self.bounces += 1
+            if hard < 420 or self.bounces >= 3:
+                self.velocity = QPointF()
+                self.go("dizzy")
+                self.unwind()
+                return
+        elif age > 0.75 and self.bounces == 0 and bottom - self.feet.y() > 260:
+            self.unwind()  # high enough to catch himself
+            self.rig.kick(spread=10, squash=2)
+            self.launch(crouch=False)
+            return
+        self.velocity = v
+
+    def unwind(self):
+        """Forget full turns, so he straightens up the short way round."""
+        self.rig.value["spin"] = (self.rig.value["spin"] + 180) % 360 - 180
+
+    def step_dizzy(self, _dt):
+        if self.clock - self.since > 2.0:
+            self.rig.kick(tilt=300)
+            if self.settings.get("stay"):
+                self.settle()
+            else:
+                self.launch()
+
+    def step_sleep(self, dt):
+        if not self.ride(dt):
+            return
+        if self.clock >= self.next_puff:
+            self.next_puff = self.clock + 1.6
+            self.rig.burst("zzz", 1, x=58, y=-74)
+        if self.desktop.idle_seconds() < 1:
+            self.go("stand")
+            self.do("stretch", FIDGETS["stretch"])
+
+    def settle(self):
+        """Stay exactly here, and remember it for next time."""
+        self.feet = self.on_screen(self.feet)
+        self.go("stand")
+        self.settings["feet"] = [self.feet.x(), self.feet.y()]
+        battery.save_settings(self.settings)
+
+    # --- body language --------------------------------------------------
+    def pose(self, dt):
+        """Pick a mood and joint targets for whatever is going on."""
+        rig, info = self.rig, self.info
+        plugged = info["plugged"]
+        grounded = self.state in ("stand", "walk", "sleep")
+        low = info["percent"] <= 20 and not plugged
+        rig.asleep, rig.dizzy = self.state == "sleep", self.state == "dizzy"
+        droop = 14 if low else 0
+        aim = dict(lean=0, spin=0, squash=0, hop=0, turn=0, nod=0, tilt=0, ear_l=-droop,
+                   ear_r=droop, swing=0, spread=0, power=0, tuck=0,
+                   glow=1 if plugged else 0, plug=1 if plugged and grounded else 0)
+        mood = "worried" if low else "calm"
+        rig.flap_rate = 3.0
+
+        cursor = QPointF(QCursor.pos()) - (self.feet - QPointF(0, 75))
+        distance = max(math.hypot(cursor.x(), cursor.y()), 1)
+        rig.look = cursor / distance * min(distance / 90, 1)
+        if distance < 420:
+            aim["turn"] = clamp(cursor.x() / 260, -0.6, 0.6)
+
+        v = self.velocity
+        if self.state == "walk":
+            way = math.copysign(1, self.walk_to - self.feet.x())
+            aim.update(turn=way, lean=way * 4, hop=2.5 * abs(math.sin(math.tau * rig.stride)),
+                       tilt=3 * math.sin(math.tau * rig.stride))
+            rig.look = QPointF(way * 0.8, 0.1)
+        elif self.state == "crouch":
+            aim.update(squash=-0.26, spread=0.7, ear_l=-22, ear_r=22, nod=-3)
+            mood = "focused"
+            rig.look = QPointF(clamp((self.perch.left - self.feet.x()) / 300, -1, 1), -0.5)
+        elif self.state == "fly":
+            braking = (self.clock - self.since) / self.route[2] > 0.8
+            climbing = clamp(-v.y() / 500, 0, 1)
+            aim.update(spread=1, tuck=0 if braking else 1, turn=clamp(v.x() / 350, -1, 1),
+                       spin=0 if braking else clamp(v.x() * 0.032, -26, 26),
+                       power=1 if braking else 0.55 + 0.45 * climbing,
+                       squash=clamp(math.hypot(v.x(), v.y()) / 9000, 0, 0.08))
+            rig.flap_rate = 5.2 if braking else 3.4 + 1.8 * climbing
+            rig.look = QPointF(clamp(v.x() / 400, -1, 1), clamp(v.y() / 500, -1, 1))
+            mood = "focused" if not braking else "happy"
+        elif self.state == "held":
+            fast = min(math.hypot(v.x(), v.y()) / 1200, 1)
+            aim.update(spin=clamp(-v.x() * 0.03, -38, 38), tuck=0.3, spread=0.35 + 0.65 * fast,
+                       power=0.25 + 0.6 * fast)
+            rig.flap_rate = 3 + 4 * fast
+            mood = "surprised" if fast > 0.35 else "curious"
+        elif self.state == "tumble":
+            rig.value["spin"] += clamp(v.x() * 0.55, -620, 620) * dt
+            rig.speed["spin"] = 0
+            aim.update(spin=rig.value["spin"], spread=0.9, power=0.7, tuck=0.4)
+            rig.flap_rate = 7
+            mood = "surprised"
+        elif self.state == "dizzy":
+            sway = math.sin((self.clock - self.since) * 5)
+            aim.update(lean=7 * sway, tilt=-9 * sway, ear_l=-20, ear_r=20, spread=0.2)
+            mood = "dizzy"
+        elif self.state == "shock":
+            aim.update(spread=0.9, squash=0.1, ear_l=-10, ear_r=10)
+            rig.look = QPointF(0, 1)
+            mood = "surprised"
+        elif self.state == "sleep":
+            aim.update(squash=-0.07, nod=-6, ear_l=-28, ear_r=28, tilt=5)
+            mood = "asleep"
+
+        if self.state == "stand":
+            if self.perch.window is not None:  # surf the window he's standing on
+                aim["lean"] = clamp(v.x() * 0.012, -16, 16)
+                fast = min(math.hypot(v.x(), v.y()) / 1100, 1)
+                if fast > 0.15:
+                    aim.update(spread=fast, squash=-0.1 * fast)
+                    mood = "surprised" if fast > 0.6 else "happy"
+            if self.act:
+                mood = self.pose_act(aim, mood)
+            if self.clock < self.petted_until:
+                side = clamp(cursor.x() / 40, -1, 1)
+                aim.update(tilt=side * 11, ear_l=-30, ear_r=30, nod=2, turn=side * 0.3)
+                mood = "bliss"
+                if self.clock > self.next_heart:
+                    self.next_heart = self.clock + 0.35
+                    rig.burst("heart", 1, x=random.choice((-46, 46)), y=-88)
+            elif self.panel.opened and not self.act:
+                mood = "happy"
+        if plugged and grounded and info["status"] == "Charging" and random.random() < dt * 2.2:
+            rig.burst("charge")
+        rig.aim(**aim)
+        rig.mood(mood)
+        rig.show(*self.sign_text(), info["percent"])
+
+    def pose_act(self, aim, mood):
+        t = (self.clock - self.act_start) / self.act_time
+        swell = math.sin(math.pi * clamp(t, 0, 1))
+        act, rig = self.act, self.rig
+        if act in ("look_left", "look_right"):
+            way = -1 if act == "look_left" else 1
+            aim.update(turn=way * 0.95, tilt=way * 7)
+            rig.look = QPointF(way, -0.15)
+            return "curious"
+        if act == "stretch":
+            aim.update(spread=1.05 * swell, squash=0.13 * swell, nod=4 * swell,
+                       ear_l=-26 * swell, ear_r=26 * swell)
+            return "yawn" if 0.15 < t < 0.8 else mood
+        if act == "hop":
+            aim.update(hop=26 * swell, spread=0.7 * swell, tuck=swell)
+            return "happy"
+        if act == "read_sign":
+            aim.update(nod=5, tilt=-5)
+            rig.look = QPointF(0.1, -1)
+            return "worried" if self.info["percent"] <= 30 else "curious"
+        if act == "ruffle":
+            aim.update(spread=0.45, power=0.35)
+            rig.flap_rate = 7
+            return "bliss"
+        if act == "wake":
+            aim.update(spread=swell, hop=12 * swell, power=0.4 * swell)
+            return "happy"
+        if act == "zap":
+            aim.update(spread=0.9, squash=0.12, ear_l=-6, ear_r=6)
+            if t > 0.9:
+                self.do("yum", 1.8)
+            return "surprised"
+        if act == "yum":
+            aim.update(hop=14 * abs(math.sin(t * math.pi * 3)) * (1 - t), spread=0.6 * swell,
+                       tilt=8 * math.sin(t * math.pi * 6) * (1 - t))
+            return "bliss" if t > 0.45 else "happy"
+        if act == "unplugged":
+            aim.update(turn=-0.9, tilt=-6, ear_l=-20, ear_r=20)
+            rig.look = QPointF(-1, 0.8)
+            return "surprised" if t < 0.35 else "worried"
+        if act == "clicked":
+            aim.update(spread=0.8 * swell)
+            return "happy"
+        if act == "startled":
+            return "surprised"
+        return act if act == "bliss" else mood
 
     def sign_text(self):
-        if time.time() < self.message_until:
+        if self.clock < self.message_until:
             return self.message, ""
         info = self.info
         pages = [{"Discharging": "On battery", "Not charging": "Plugged in"}.get(
@@ -207,186 +574,102 @@ class Buddy(QWidget):
             pages.append(f"{battery.format_hours(info['hours'])} {tail}")
         if self.settings.get("limit") in ("80", "70"):
             pages.append(f"Limit {self.settings['limit']}%")
-        return f"{info['percent']}%", pages[int(time.time() / 5) % len(pages)]
+        return f"{info['percent']}%", pages[int(self.clock / 6) % len(pages)]
 
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        now = time.time()
-        asleep, moving = self.action == "sleep", self.action in ("fly", "drag")
-        hot = self.cpu > 0.7
-        worried = self.info["percent"] <= 20 and not self.info["plugged"]
-        bob = 0 if asleep else 1.5 * math.sin(now * 3)
-        if self.action == "walk":
-            bob = 2.5 * abs(math.sin(now * 10))
-        flap = math.sin(now * 28) * 24 if moving else 3 * math.sin(now * 2)
-        none = Qt.PenStyle.NoPen
-        pop = (now - self.popped) / POP_TIME
-        p.save()
-        if pop < 1:  # squash, then spring back
-            wobble = 0.24 * math.exp(-4 * pop) * math.cos(pop * 14)
-            p.translate(75, 170)
-            p.scale(1 + wobble * 0.5, min(1 - wobble, 1.03))
-            p.translate(-75, -170)
-
-        p.setPen(none)
-        p.setBrush(WING)
-        for side in (-1, 1):
-            p.save()
-            p.translate(75, 126 + bob)
-            p.scale(side, 1)
-            wing = QPainterPath(QPointF(20, -8))
-            wing.quadTo(QPointF(48, -34 + flap), QPointF(70, -20 + flap))
-            wing.quadTo(QPointF(60, -4 + flap / 2), QPointF(58, 12 + flap / 2))
-            wing.quadTo(QPointF(50, 4), QPointF(42, 18))
-            wing.quadTo(QPointF(34, 10), QPointF(22, 20))
-            wing.closeSubpath()
-            p.drawPath(wing)
-            p.restore()
-
-        stride = 4 * math.sin(now * 10) if self.action == "walk" else 0
-        p.setBrush(QColor("#ffb86c"))
-        p.drawEllipse(QRectF(54, 160 + min(stride, 0), 16, 10))
-        p.drawEllipse(QRectF(80, 160 + min(-stride, 0), 16, 10))
-
-        p.translate(0, bob)
-        for side in (-1, 1):
-            for color, size in ((BODY, 1.0), (QColor("#ff79c6"), 0.55)):
-                p.save()
-                p.translate(75 + side * 21, 96)
-                p.scale(side * size, size)
-                ear = QPainterPath(QPointF(-12, 6))
-                ear.quadTo(QPointF(2, -14), QPointF(12, -24))
-                ear.quadTo(QPointF(16, -4), QPointF(9, 14))
-                ear.closeSubpath()
-                p.setBrush(color)
-                p.drawPath(ear)
-                p.restore()
-        p.setBrush(BODY)
-        p.drawEllipse(QRectF(42, 90, 66, 74))
-        p.setBrush(QColor("#d9c2ff"))
-        p.drawEllipse(QRectF(57, 132, 36, 28))
-
-        blink = asleep or now % 4.3 < 0.16
-        for x in (62, 88):
-            if blink:
-                p.setPen(QPen(DARK, 2.5, cap=Qt.PenCapStyle.RoundCap))
-                p.drawArc(QRectF(x - 7, 106, 14, 10), 200 * 16, 140 * 16)
-                p.setPen(none)
-                continue
-            p.setBrush(QColor("white"))
-            p.drawEllipse(QPointF(x, 112), 9, 10)
-            look = QPointF(self.cursor - self.pos()) - QPointF(x, 112)
-            far = max(math.hypot(look.x(), look.y()), 1)
-            p.setBrush(DARK)
-            p.drawEllipse(QPointF(x, 112) + look * (min(far / 20, 4) / far), 4.5, 5)
-
-        p.setPen(QPen(DARK, 2, cap=Qt.PenCapStyle.RoundCap))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        if worried or hot:
-            p.drawArc(QRectF(68, 127, 14, 9), 20 * 16, 140 * 16)
-        else:
-            p.drawArc(QRectF(67, 119, 16, 11), 200 * 16, 140 * 16)
-            p.setPen(none)
-            p.setBrush(QColor("white"))
-            p.drawPolygon(QPointF(70, 129), QPointF(74, 130), QPointF(72, 134))
-        p.setPen(none)
-        if hot:  # sweat drops when the processor is busy
-            p.setBrush(QColor("#8be9fd"))
-            drop = (now * 14) % 18
-            p.drawEllipse(QRectF(47, 104 + drop, 5, 8))
-            p.drawEllipse(QRectF(98, 104 + (drop + 9) % 18, 5, 8))
-
-        p.setPen(QPen(BODY, 7, cap=Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(46, 124), QPointF(29, 60))
-        p.drawLine(QPointF(104, 124), QPointF(121, 60))
-        self.paint_sign(p)
-        if asleep:
-            p.setPen(QColor("#f8f8f2"))
-            self.set_font(p, 13, True)
-            p.drawText(QPointF(112, 88 - 3 * math.sin(now)), "z z")
-        p.restore()
-        if pop < 1:
-            self.paint_sparks(p, pop)
-
-    @staticmethod
-    def paint_sparks(p, pop):
-        """A quick burst of lines flying out from Volt's middle."""
-        colors = ("#f1fa8c", "#ff79c6", "#8be9fd", "#50fa7b")
-        reach = 1 - (1 - pop) ** 3
-        p.setOpacity(1 - pop)
-        for i in range(12):
-            angle = math.tau * i / 12
-            way = QPointF(math.cos(angle), math.sin(angle))
-            p.setPen(QPen(QColor(colors[i % 4]), 3, cap=Qt.PenCapStyle.RoundCap))
-            p.drawLine(QPointF(75, 118) + way * (34 + 32 * reach),
-                       QPointF(75, 118) + way * (42 + 32 * reach))
-        p.setOpacity(1)
-
-    @staticmethod
-    def set_font(p, size, bold):
-        font = p.font()
-        font.setPixelSize(size)
-        font.setBold(bold)
-        p.setFont(font)
-
-    def paint_sign(self, p):
-        percent = self.info["percent"]
-        color = QColor("#50fa7b" if percent > 40 else "#ffb86c" if percent > 20 else "#ff5555")
-        p.setPen(QPen(QColor("#6272a4"), 2))
-        p.setBrush(QColor("#282a36"))
-        p.drawRoundedRect(QRectF(13, 4, 124, 56), 8, 8)
-        big, small = self.sign_text()
-        p.setPen(QColor("#f8f8f2"))
-        if not small:
-            self.set_font(p, 16, True)
-            p.drawText(QRectF(15, 4, 120, 56), Qt.AlignmentFlag.AlignCenter, big)
-            return
-        self.set_font(p, 21, True)
-        p.drawText(QRectF(15, 6, 120, 26), Qt.AlignmentFlag.AlignCenter, big)
-        self.set_font(p, 12, False)
-        p.drawText(QRectF(15, 30, 120, 16), Qt.AlignmentFlag.AlignCenter, small)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#44475a"))
-        p.drawRoundedRect(QRectF(25, 50, 100, 5), 2.5, 2.5)
-        p.setBrush(color)
-        p.drawRoundedRect(QRectF(25, 50, max(percent, 5), 5), 2.5, 2.5)
+        # Draw at the exact spot, not the nearest whole pixel, so slow moves look smooth.
+        p.translate(self.feet - QPointF(self.pos()))
+        self.rig.paint(p)
 
     # --- mouse ----------------------------------------------------------
     def mousePressEvent(self, event):
-        self.grab_at, self.dragged = event.globalPosition().toPoint() - self.pos(), False
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        self.held_by, self.dragged = event.globalPosition() - self.feet, False
+        self.pressed_at = event.globalPosition()
+        self.trail.clear()
 
     def mouseMoveEvent(self, event):
-        if self.grab_at is None:
+        spot = event.globalPosition()
+        if self.held_by is None:
+            self.feel(event.position())
             return
-        spot = event.globalPosition().toPoint() - self.grab_at
-        if self.dragged or (spot - self.pos()).manhattanLength() > 8:
+        if not self.dragged and (spot - self.pressed_at).manhattanLength() > 8:
             self.dragged = True
-            self.action = "drag"
-            self.move(spot)
+            self.act = None
+            self.route = None
+            self.last_ride = None
+            self.go("held")
+            self.rig.kick(squash=2.5)
+        if self.dragged:
+            self.feet = spot - self.held_by
+            self.trail.append((time.monotonic(), spot))
 
-    def mouseReleaseEvent(self, _event):
-        if self.grab_at is None:
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton or self.held_by is None:
             return
-        self.grab_at = None
+        self.held_by = None
         if not self.dragged:
-            self.toggle_panel()
+            self.clicked()
+            return
+        speed = self.throw_speed()
+        if math.hypot(speed.x(), speed.y()) > 650:
+            self.say("Wheee!", 2)
+            self.tumble(speed)
         elif self.settings.get("stay"):
-            self.move_inside(self.x(), self.y())
-            self.action = "idle"
-            self.set_stay(True)
+            self.settle()
         else:
-            self.fly_home()
+            self.launch(crouch=False)
 
-    def toggle_panel(self):
-        self.popped = time.time()
-        self.frames.setInterval(16)
+    def throw_speed(self):
+        now = time.monotonic()
+        recent = [(t, s) for t, s in self.trail if now - t < 0.12]
+        if len(recent) < 2 or recent[-1][0] - recent[0][0] < 0.005:
+            return QPointF()
+        return (recent[-1][1] - recent[0][1]) / (recent[-1][0] - recent[0][0])
+
+    def feel(self, spot):
+        """Stroking his head back and forth counts as petting. Passing by doesn't."""
+        x, y = spot.x() - FEET.x(), spot.y() - FEET.y()
+        if self.stroke_at is None or self.clock - self.stroke_at[1] > 0.4:
+            self.stroke = 0.0
+        elif abs(x) < 46 and -112 < y < -34:
+            self.stroke += abs(x - self.stroke_at[0])
+        self.stroke_at = (x, self.clock)
+        if self.stroke > PET_DISTANCE and self.state in ("stand", "walk"):
+            if self.clock > self.petted_until:
+                self.rig.kick(squash=-2)
+            self.petted_until = self.clock + 1.1
+
+    def leaveEvent(self, _event):
+        self.stroke_at = None
+
+    def clicked(self):
+        self.rig.kick(squash=-6.5, swing=random.choice((-110, 110)))
+        self.rig.burst("spark", 18)
+        if self.state == "stand":
+            self.do("clicked", 0.7)
         if self.panel.opened:
             self.panel.pop_close()
             return
         self.panel.refresh(self.info)
         self.panel.refresh_chart()
         self.panel.pop_open()
+
+    # --- settings from the panel ----------------------------------------
+    def limit_changed(self, mode):
+        self.say("Auto limit" if mode == "auto" else f"Limit: {mode}%")
+        self.do("yum", 1.4)
+
+    def set_stay(self, stay):
+        self.settings["stay"] = stay
+        self.settings["feet"] = [self.feet.x(), self.feet.y()]
+        battery.save_settings(self.settings)
+        if not stay:
+            self.perch = self.floor()
+            self.launch()
 
 
 def main():

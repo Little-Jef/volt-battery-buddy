@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 BAT = Path("/sys/class/power_supply/BAT1")
+CHARGER = Path("/sys/class/power_supply/ADP1/online")
 DATA = Path.home() / ".local/share/battery-buddy"
 SETTINGS = DATA / "settings.json"
 HEALTH_LOG = DATA / "health.csv"
@@ -33,7 +34,7 @@ def read():
     return {
         "percent": _number("capacity"),
         "status": status,
-        "plugged": status != "Discharging",
+        "plugged": CHARGER.read_text().strip() == "1",
         "health": round(100 * full / (_number("energy_full_design") / 1e6)),
         "watts": watts,
         "hours": hours,
@@ -73,8 +74,8 @@ def log_health(health):
     """Save one health reading per day, so slow wear shows up over the months."""
     DATA.mkdir(parents=True, exist_ok=True)
     today = date.today().isoformat()
-    rows = list(csv.reader(HEALTH_LOG.open())) if HEALTH_LOG.exists() else []
-    if not rows or rows[-1][0] != today:
+    days = HEALTH_LOG.read_text().splitlines() if HEALTH_LOG.exists() else []
+    if not days or not days[-1].startswith(today):
         with HEALTH_LOG.open("a", newline="") as f:
             csv.writer(f).writerow([today, health])
 

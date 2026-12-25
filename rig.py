@@ -1,0 +1,538 @@
+"""Volt's body: joints on springs, a face that blends between moods, and particles.
+
+Nothing in here knows about the desktop. Set targets with aim(), give joints a
+push with kick(), call step() to move time forward, and paint() to draw.
+Positions are measured from the point between Volt's feet; up is negative.
+"""
+import math
+import random
+
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import (QBrush, QColor, QLinearGradient, QPainterPath, QPen, QPolygonF,
+                         QRadialGradient)
+
+# name: (starting value, stiffness, damping). Lower damping wobbles for longer.
+SPRINGS = {
+    "lean": (0, 130, 12),    # whole body, tipping from the feet (degrees)
+    "spin": (0, 90, 14),     # whole body, turning around the middle (degrees)
+    "squash": (0, 420, 17),  # above 0 is tall and thin, below 0 is short and wide
+    "hop": (0, 260, 19),     # height off the ground
+    "turn": (0, 90, 16),     # which way the face points, -1 to 1
+    "nod": (0, 150, 17),     # head up or down
+    "tilt": (0, 110, 12),    # head tipping sideways (degrees)
+    "ear_l": (0, 230, 10),
+    "ear_r": (0, 230, 10),
+    "swing": (0, 75, 4.5),   # the sign, hanging from his hands (degrees)
+    "spread": (0, 160, 17),  # wings: 0 folded, 1 open
+    "power": (0, 120, 20),   # how hard the wings flap
+    "tuck": (0, 160, 18),    # feet pulled up in flight
+    "glow": (0, 40, 12),
+    "plug": (0, 90, 12),     # charging cable: 0 away, 1 plugged in
+    "open": (1, 300, 28), "pupil": (1, 200, 20), "brow": (0, 200, 20), "brow_y": (0, 200, 20),
+    "curve": (0.6, 200, 20), "gape": (0, 240, 22), "blush": (0.2, 60, 15), "joy": (0, 220, 26),
+}
+
+# eyes open, pupil size, brow angle, brow height, smile, mouth open, blush, happy-closed eyes
+MOODS = {
+    "calm":      (1.00, 1.00, 0, 0, 0.6, 0.0, 0.20, 0),
+    "happy":     (1.00, 1.15, -4, -2, 1.0, 0.5, 0.60, 0),
+    "bliss":     (1.00, 1.00, 0, -2, 1.0, 0.0, 1.00, 1),
+    "surprised": (1.28, 0.65, -8, -6, 0.0, 0.9, 0.20, 0),
+    "curious":   (1.12, 1.20, -6, -4, 0.3, 0.0, 0.20, 0),
+    "worried":   (1.05, 0.85, -14, -2, -0.8, 0.0, 0.10, 0),
+    "focused":   (0.85, 1.00, 12, 1, 0.3, 0.0, 0.20, 0),
+    "yawn":      (0.12, 1.00, -6, -4, 0.0, 1.2, 0.20, 0),
+    "asleep":    (0.00, 1.00, 0, 1, 0.4, 0.0, 0.35, 0),
+    "dizzy":     (1.15, 1.00, -10, -2, -0.4, 0.4, 0.10, 0),
+}
+FACE = ("open", "pupil", "brow", "brow_y", "curve", "gape", "blush", "joy")
+
+PURPLE, DEEP, DARK = QColor("#bd93f9"), QColor("#8a63d2"), QColor("#21222c")
+WING, WING_DARK = QColor("#8f6ddb"), QColor("#5b3f9e")
+PINK, YELLOW, CYAN, GREEN = QColor("#ff79c6"), QColor("#f1fa8c"), QColor("#8be9fd"), QColor("#50fa7b")
+ORANGE, RED, WHITE = QColor("#ffb86c"), QColor("#ff5555"), QColor("#f8f8f2")
+NO_PEN = Qt.PenStyle.NoPen
+MIDDLE = -60  # height of the point he spins around
+
+
+def round_pen(color, width):
+    return QPen(QColor(color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin)
+
+
+def faded(color, alpha):
+    color = QColor(color)
+    color.setAlphaF(min(max(alpha, 0), 1))
+    return color
+
+
+def clamp(value, low, high):
+    return min(max(value, low), high)
+
+
+def polar(origin, degrees, length):
+    a = math.radians(degrees)
+    return QPointF(origin.x() + math.cos(a) * length, origin.y() - math.sin(a) * length)
+
+
+class Rig:
+    def __init__(self):
+        self.value = {k: float(v[0]) for k, v in SPRINGS.items()}
+        self.speed = dict.fromkeys(SPRINGS, 0.0)
+        self.target = dict(self.value)
+        self.particles = []
+        self.clock = 0.0
+        self.flap = 0.0          # where the wings are in their beat
+        self.flap_rate = 3.0     # beats per second
+        self.stride = None       # where the feet are in a step, or None when standing
+        self.look = QPointF()    # where the eyes point, each axis -1 to 1
+        self.gaze = QPointF()
+        self.blink_at, self.blink = 2.0, 0.0
+        self.dizzy = self.asleep = False
+        self.shake = 0.0
+        self.hot = False
+        self.page = self.next_page = ("", "", 0)  # big text, small text, battery percent
+        self.flip = 1.0
+
+    # --- controls -------------------------------------------------------
+    def aim(self, **targets):
+        self.target.update(targets)
+
+    def kick(self, **pushes):
+        for name, push in pushes.items():
+            self.speed[name] += push
+
+    def mood(self, name):
+        self.target.update(zip(FACE, MOODS[name]))
+
+    def moved(self, dvx, dvy):
+        """React to the body speeding up or slowing down: loose parts lag behind."""
+        dvx, dvy = clamp(dvx, -1500, 1500), clamp(dvy, -1500, 1500)
+        self.kick(swing=-dvx * 0.55, ear_l=-dvx * 0.5 - dvy * 0.25, ear_r=-dvx * 0.5 + dvy * 0.25,
+                  tilt=-dvx * 0.12, squash=dvy * 0.0012)
+
+    def show(self, big, small, percent):
+        """Change the sign. New words flip into view; the bar just updates."""
+        if (big, small) != self.next_page[:2]:
+            if self.flip >= 1:
+                self.flip = 0.0
+            self.next_page = (big, small, percent)
+        else:
+            self.next_page = (big, small, percent)
+            if self.flip >= 0.5:
+                self.page = self.next_page
+
+    def burst(self, kind, count=1, x=0.0, y=-60.0, color=None):
+        for _ in range(count):
+            self.particles.append(self.particle(kind, x, y, color))
+
+    @staticmethod
+    def particle(kind, x, y, color):
+        r = random.uniform
+        if kind == "spark":
+            angle, speed = r(0, math.tau), r(140, 330)
+            vx, vy, life = math.cos(angle) * speed, math.sin(angle) * speed, r(0.3, 0.6)
+            color = color or random.choice((YELLOW, PINK, CYAN, GREEN))
+        elif kind == "dust":
+            vx, vy, life = r(-110, 110), r(-45, -10), r(0.35, 0.6)
+        elif kind == "heart":
+            x, vx, vy, life = x + r(-26, 26), r(-14, 14), r(-62, -40), r(1.0, 1.5)
+        elif kind == "zzz":
+            vx, vy, life = r(8, 16), r(-24, -17), 2.4
+        elif kind == "charge":
+            angle, distance = r(0, math.tau), r(58, 84)
+            x, y, life = math.cos(angle) * distance, y + math.sin(angle) * distance, r(0.6, 0.9)
+            vx, vy = -x / life * 0.8, (-60 - y) / life * 0.8
+        else:  # sweat
+            vx, vy, life = r(-12, 12), r(20, 40), 0.7
+        return {"kind": kind, "x": x, "y": y, "vx": vx, "vy": vy, "life": life, "age": 0.0,
+                "color": color, "size": r(0.8, 1.2)}
+
+    # --- time -----------------------------------------------------------
+    def step(self, dt):
+        self.clock += dt
+        self.flap = (self.flap + dt * self.flap_rate) % 1
+        self.shake = max(self.shake - dt, 0)
+        left = dt
+        while left > 1e-6:  # small slices keep stiff springs stable at low frame rates
+            h = min(left, 0.008)
+            left -= h
+            for name, (_start, stiffness, damping) in SPRINGS.items():
+                pull = (self.target[name] - self.value[name]) * stiffness
+                self.speed[name] += (pull - self.speed[name] * damping) * h
+                self.value[name] += self.speed[name] * h
+        follow = 1 - math.exp(-dt * 14)
+        self.gaze += (self.look - self.gaze) * follow
+        if self.clock >= self.blink_at:
+            self.blink += dt / 0.17
+            if self.blink >= 1:
+                self.blink = 0.0
+                again = random.random() < 0.18  # sometimes blinks twice
+                self.blink_at = self.clock + (0.12 if again else random.uniform(2.2, 6))
+        if self.flip < 1:
+            before = self.flip
+            self.flip = min(self.flip + dt / 0.34, 1)
+            if before < 0.5 <= self.flip:
+                self.page = self.next_page
+        for p in self.particles:
+            p["age"] += dt
+            p["x"] += p["vx"] * dt
+            p["y"] += p["vy"] * dt
+            if p["kind"] == "spark":
+                p["vy"] += 420 * dt
+        self.particles = [p for p in self.particles if p["age"] < p["life"]]
+
+    def busy(self):
+        """Whether anything is moving enough to need smooth drawing."""
+        if self.blink > 0 or self.flip < 1 or self.shake > 0 or self.stride is not None:
+            return True
+        if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
+            return True
+        size = {"lean": 40, "spin": 40, "tilt": 40, "ear_l": 40, "ear_r": 40, "swing": 25,
+                "hop": 40, "nod": 40, "brow": 40, "brow_y": 20}
+        return any(abs(self.speed[n]) > size.get(n, 1) * 0.12 for n in SPRINGS)
+
+    # --- drawing --------------------------------------------------------
+    def paint(self, p):
+        """Draw with the painter's origin at the point between Volt's feet."""
+        v = self.value
+        breath = math.sin(self.clock * (1.3 if self.asleep else 2.2))
+        self.paint_aura(p, v)
+        self.paint_particles(p, behind=True)
+        p.save()
+        if self.shake > 0:
+            p.translate(3 * math.sin(self.clock * 90), 1.5 * math.cos(self.clock * 77))
+        p.translate(0, -v["hop"])
+        p.translate(0, MIDDLE)
+        p.rotate(v["spin"])
+        p.translate(0, -MIDDLE)
+        p.rotate(v["lean"])
+        squash = clamp(v["squash"] + breath * (0.022 if self.asleep else 0.010), -0.38, 0.2)
+        p.scale(1 - squash * 0.62, 1 + squash)
+
+        self.paint_cable(p, v)
+        for side in (-1, 1):
+            self.paint_wing(p, v, side)
+        self.paint_feet(p, v)
+        self.paint_body(p, v)
+        sway = math.radians(v["swing"])
+        hands = [QPointF(s * 46 + math.sin(sway) * 8, -121 + s * math.sin(sway) * 40 - breath * 0.8)
+                 for s in (-1, 1)]
+        for side, hand in zip((-1, 1), hands):
+            arm = QPainterPath(QPointF(side * 21, -42))
+            arm.quadTo(QPointF(side * 50, -66), hand)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(round_pen(DEEP, 10))
+            p.drawPath(arm)
+            p.setPen(round_pen("#a67bee", 7))
+            p.drawPath(arm)
+        self.paint_head(p, v, breath)
+        self.paint_sign(p, v, breath)
+        for side, hand in zip((-1, 1), hands):
+            p.setPen(QPen(DEEP, 1.5))
+            p.setBrush(PURPLE)
+            p.drawEllipse(hand, 6, 6)
+        p.restore()
+        self.paint_particles(p, behind=False)
+
+    def paint_aura(self, p, v):
+        if v["glow"] < 0.03:
+            return
+        strength = v["glow"] * (0.24 + 0.08 * math.sin(self.clock * 3))
+        glow = QRadialGradient(QPointF(0, MIDDLE - v["hop"]), 100)
+        glow.setColorAt(0, faded(YELLOW, strength))
+        glow.setColorAt(0.55, faded(GREEN, strength * 0.4))
+        glow.setColorAt(1, faded(GREEN, 0))
+        p.setPen(NO_PEN)
+        p.setBrush(QBrush(glow))
+        p.drawEllipse(QPointF(0, MIDDLE - v["hop"]), 100, 100)
+
+    def paint_cable(self, p, v):
+        reach = v["plug"]
+        if reach < 0.04:
+            return
+        end = QPointF(-120 + 95 * reach, 10 - 36 * min(reach, 1.1))
+        cable = QPainterPath(QPointF(-138, 2))
+        cable.cubicTo(QPointF(-105, 6), QPointF(end.x() - 34, 8), end)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for color, width in ((DARK, 7), (QColor("#565a73"), 4)):
+            fade = QLinearGradient(-138, 0, -70, 0)
+            fade.setColorAt(0, faded(color, 0))
+            fade.setColorAt(1, faded(color, min(reach * 2, 1)))
+            p.setPen(QPen(QBrush(fade), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawPath(cable)
+        p.setPen(NO_PEN)
+        if v["glow"] > 0.2:  # pulses of power travelling along the cable
+            for i in range(3):
+                t = (self.clock * 0.9 + i / 3) % 1
+                p.setBrush(faded(YELLOW, math.sin(math.pi * t) * v["glow"]))
+                p.drawEllipse(cable.pointAtPercent(t), 3.2, 3.2)
+        p.setBrush(QColor("#d5d8e6"))
+        p.drawRoundedRect(QRectF(end.x() - 13, end.y() - 6, 15, 12), 3, 3)
+
+    def paint_wing(self, p, v, side):
+        spread = clamp(v["spread"], -0.1, 1.15)
+        beat = math.sin(math.tau * self.flap) * v["power"]
+        late = math.sin(math.tau * (self.flap - 0.13)) * v["power"]  # tips trail the shoulder
+        rest = math.sin(self.clock * 2.2 + 0.6) * 2
+        upper = 58 - 22 * spread + beat * 42 + rest
+        hand = -72 + 82 * spread + late * 58 + rest
+        p.save()
+        p.scale(side, 1)
+        shoulder = QPointF(18, -46)
+        wrist = polar(shoulder, upper, 25 + 9 * spread)
+        tip = polar(wrist, hand, 42 + 14 * spread)
+        second = polar(wrist, hand - 20 - 24 * spread, 38 + 8 * spread)
+        third = polar(wrist, hand - 34 - 52 * spread, 32 + 6 * spread)
+        hip = QPointF(15, -18)
+
+        def scallop(path, a, b):  # the skin between two fingers curves in toward the wrist
+            middle = (a + b) / 2
+            path.quadTo(middle + (wrist - middle) * 0.36, b)
+
+        skin = QPainterPath(shoulder)
+        skin.quadTo((shoulder + wrist) / 2 + QPointF(-1, -3), wrist)
+        skin.quadTo((wrist + tip) / 2 + QPointF(0, -4 * spread), tip)
+        scallop(skin, tip, second)
+        scallop(skin, second, third)
+        scallop(skin, third, hip)
+        skin.closeSubpath()
+        shade = QLinearGradient(shoulder, tip)
+        shade.setColorAt(0, WING_DARK)
+        shade.setColorAt(1, WING)
+        p.setPen(round_pen(WING_DARK, 1.5))
+        p.setBrush(QBrush(shade))
+        p.drawPath(skin)
+        p.setPen(round_pen("#a98cf0", 2))
+        for finger in (second, third):
+            p.drawLine(wrist, finger)
+        p.setPen(round_pen("#a98cf0", 4))
+        p.drawPolyline(QPolygonF([shoulder, wrist, tip]))
+        p.setPen(NO_PEN)
+        p.setBrush(WHITE)
+        p.drawEllipse(polar(wrist, 80, 3), 2, 3)
+        p.restore()
+
+    def paint_feet(self, p, v):
+        p.setPen(QPen(QColor("#d98f45"), 1.2))
+        p.setBrush(ORANGE)
+        for side in (-1, 1):
+            x, y = side * 13, -5 - v["tuck"] * 7
+            if self.stride is not None:
+                phase = math.tau * self.stride + (0 if side > 0 else math.pi)
+                x += 7 * math.cos(phase) * (1 if v["turn"] >= 0 else -1)
+                y -= max(math.sin(phase), 0) * 7
+            p.save()
+            p.translate(x, y)
+            p.rotate(side * 14 * v["tuck"])
+            for toe in (-5, 0, 5):
+                p.drawEllipse(QPointF(toe, 2), 3.4, 3.6)
+            p.drawEllipse(QPointF(0, 0), 8, 5)
+            p.restore()
+
+    def paint_body(self, p, v):
+        coat = QLinearGradient(0, -62, 0, -4)
+        coat.setColorAt(0, PURPLE)
+        coat.setColorAt(1, DEEP)
+        p.setPen(NO_PEN)
+        p.setBrush(QBrush(coat))
+        p.drawEllipse(QPointF(0, -32), 28, 28)
+        p.setBrush(QColor("#dcc8ff"))
+        p.drawEllipse(QPointF(v["turn"] * 4, -27), 18, 19)
+        bolt = QPolygonF([QPointF(x + v["turn"] * 4, y - 27) for x, y in
+                          ((3, -12), (-7, 2), (-1, 2), (-3, 12), (7, -3), (1, -3))])
+        p.setBrush(faded(DEEP, 0.55))
+        p.drawPolygon(bolt)
+        if v["glow"] > 0.03:
+            p.setPen(QPen(faded(ORANGE, v["glow"]), 1.5))
+            p.setBrush(faded(YELLOW, v["glow"] * (0.8 + 0.2 * math.sin(self.clock * 6))))
+            p.drawPolygon(bolt)
+
+    def paint_head(self, p, v, breath):
+        p.save()
+        p.translate(v["turn"] * 3, -52 - v["nod"] - breath)
+        p.rotate(v["tilt"])
+        p.translate(0, -18)  # the origin is now the middle of the head
+        for side, lag in ((-1, v["ear_l"]), (1, v["ear_r"])):
+            p.save()
+            p.translate(side * 21 + v["turn"] * 2, -17)
+            p.rotate(clamp(lag, -50, 50) + side * 12)
+            for color, size in ((DEEP, 1.0), (PURPLE, 0.92), (PINK, 0.55)):
+                ear = QPainterPath(QPointF(-12 * size, 8))
+                ear.quadTo(QPointF(-9 * size, -18 * size), QPointF(side * 3, -35 * size))
+                ear.quadTo(QPointF(11 * size, -16 * size), QPointF(12 * size, 8))
+                ear.closeSubpath()
+                p.setPen(NO_PEN)
+                p.setBrush(color)
+                p.drawPath(ear)
+            p.restore()
+        fur = QRadialGradient(QPointF(-8, -12), 52)
+        fur.setColorAt(0, QColor("#d3b5ff"))
+        fur.setColorAt(0.6, PURPLE)
+        fur.setColorAt(1, QColor("#a27ae8"))
+        p.setPen(NO_PEN)
+        p.setBrush(QBrush(fur))
+        p.drawEllipse(QPointF(0, 0), 36, 30)
+        tuft = QPainterPath(QPointF(-7, -28))
+        tuft.quadTo(QPointF(-4, -37), QPointF(-6, -40))
+        tuft.quadTo(QPointF(1, -37), QPointF(2, -33))
+        tuft.quadTo(QPointF(5, -37), QPointF(9, -37))
+        tuft.quadTo(QPointF(6, -32), QPointF(7, -27))
+        p.drawPath(tuft)
+
+        p.translate(v["turn"] * 8, 0)  # sliding the face around makes the head look round
+        p.setBrush(faded(PINK, v["blush"] * 0.55))
+        for side in (-1, 1):
+            p.drawEllipse(QPointF(side * 24, 9), 6.5, 4)
+        shut = math.sin(math.pi * self.blink) if self.blink > 0 else 0
+        for side in (-1, 1):
+            self.paint_eye(p, v, side, clamp(v["open"], 0, 1.35) * (1 - shut))
+        p.setPen(round_pen(DARK, 1.8))
+        p.setBrush(WING_DARK)
+        p.setPen(NO_PEN)
+        p.drawEllipse(QPointF(0, 6), 2.6, 1.8)
+        self.paint_mouth(p, v)
+        p.restore()
+
+    def paint_eye(self, p, v, side, amount):
+        x = side * 14 * (1 - 0.08 * v["turn"] * side)
+        p.save()
+        p.translate(x, -3)
+        if self.dizzy:
+            p.setPen(NO_PEN)
+            p.setBrush(WHITE)
+            p.drawEllipse(QPointF(0, 0), 10, 11)
+            swirl = QPolygonF([polar(QPointF(0, 0), a * side + self.clock * 420, a / 95)
+                               for a in range(0, 810, 45)])
+            p.setPen(round_pen(DARK, 1.6))
+            p.drawPolyline(swirl)
+        elif v["joy"] > 0.5 or amount < 0.14:  # closed: curved up when happy, down when asleep
+            bend = -6 if v["joy"] > 0.5 else 4
+            line = QPainterPath(QPointF(-8, -bend * 0.3))
+            line.quadTo(QPointF(0, bend * 1.4), QPointF(8, -bend * 0.3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(round_pen(DARK, 2.6))
+            p.drawPath(line)
+        else:
+            tall = 11 * amount
+            white = QPainterPath()
+            white.addEllipse(QPointF(0, 0), 10, tall)
+            p.setPen(NO_PEN)
+            p.setBrush(WHITE)
+            p.drawPath(white)
+            p.save()
+            p.setClipPath(white, Qt.ClipOperation.IntersectClip)
+            spot = QPointF(self.gaze.x() * 4.2, self.gaze.y() * 4.2)
+            size = clamp(v["pupil"], 0.4, 1.4)
+            p.setBrush(DARK)
+            p.drawEllipse(spot, 5.6 * size, 6.4 * size)
+            p.setBrush(WHITE)
+            p.drawEllipse(spot + QPointF(-1.8, -2.4) * size, 2 * size, 2 * size)
+            p.drawEllipse(spot + QPointF(2, 2.2) * size, 1 * size, 1 * size)
+            p.restore()
+        p.translate(0, -15 + v["brow_y"])
+        p.rotate(side * v["brow"])
+        p.setPen(round_pen(WING_DARK, 2.6))
+        p.drawLine(QPointF(-5, 0), QPointF(5, 0))
+        p.restore()
+
+    def paint_mouth(self, p, v):
+        curve, gape = v["curve"], max(v["gape"], 0)
+        if gape > 0.12:
+            width = 7 + 2 * max(curve, 0)
+            mouth = QPainterPath(QPointF(-width, 13 - curve * 2))
+            mouth.quadTo(QPointF(0, 13 - (1 - curve) * 6 * gape), QPointF(width, 13 - curve * 2))
+            mouth.quadTo(QPointF(0, 14 + 17 * gape), QPointF(-width, 13 - curve * 2))
+            p.setPen(NO_PEN)
+            p.setBrush(QColor("#4a2545"))
+            p.drawPath(mouth)
+            p.save()
+            p.setClipPath(mouth, Qt.ClipOperation.IntersectClip)
+            p.setBrush(PINK)
+            p.drawEllipse(QPointF(0, 14 + 9 * gape), 5, 4)
+            p.restore()
+        else:
+            smile = QPainterPath(QPointF(-7, 13 - curve * 2))
+            smile.quadTo(QPointF(0, 13 + curve * 7), QPointF(7, 13 - curve * 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(round_pen(DARK, 2))
+            p.drawPath(smile)
+        if curve > 0.2:  # one little fang
+            y = 13 + (0 if gape > 0.12 else curve * 1.6)
+            p.setPen(NO_PEN)
+            p.setBrush(WHITE)
+            p.drawPolygon(QPolygonF([QPointF(-5, y), QPointF(-1.5, y + 0.8), QPointF(-3.2, y + 5)]))
+
+    def paint_sign(self, p, v, breath):
+        p.save()
+        p.translate(math.sin(math.radians(v["swing"])) * 8, -121 - breath * 0.8)
+        p.rotate(v["swing"])
+        p.translate(0, -28)
+        p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
+        p.setPen(QPen(QColor("#6272a4"), 2))
+        p.setBrush(QColor("#282a36"))
+        p.drawRoundedRect(QRectF(-62, -28, 124, 56), 9, 9)
+        big, small, percent = self.page
+        font = p.font()
+        font.setBold(True)
+        p.setPen(WHITE)
+        if not small:
+            font.setPixelSize(16)
+            p.setFont(font)
+            p.drawText(QRectF(-60, -28, 120, 56), Qt.AlignmentFlag.AlignCenter, big)
+            p.restore()
+            return
+        font.setPixelSize(21)
+        p.setFont(font)
+        p.drawText(QRectF(-60, -26, 120, 26), Qt.AlignmentFlag.AlignCenter, big)
+        font.setPixelSize(12)
+        font.setBold(False)
+        p.setFont(font)
+        p.drawText(QRectF(-60, -2, 120, 16), Qt.AlignmentFlag.AlignCenter, small)
+        p.setPen(NO_PEN)
+        p.setBrush(QColor("#44475a"))
+        p.drawRoundedRect(QRectF(-50, 18, 100, 5), 2.5, 2.5)
+        p.setBrush(GREEN if percent > 40 else ORANGE if percent > 20 else RED)
+        p.drawRoundedRect(QRectF(-50, 18, max(percent, 5), 5), 2.5, 2.5)
+        if v["glow"] > 0.2 and percent < 100:  # a shimmer runs along the bar while charging
+            x = -50 + (self.clock * 45) % max(percent, 6)
+            p.setBrush(faded(WHITE, 0.75 * v["glow"]))
+            p.drawEllipse(QPointF(x, 20.5), 3, 2)
+        p.restore()
+
+    def paint_particles(self, p, behind):
+        for q in self.particles:
+            if (q["kind"] in ("dust", "charge")) != behind:
+                continue
+            t = q["age"] / q["life"]
+            at, size, fade = QPointF(q["x"], q["y"]), q["size"], 1 - t
+            p.setPen(NO_PEN)
+            if q["kind"] == "spark":
+                p.setPen(round_pen(faded(q["color"], fade), 3 * size))
+                p.drawLine(at, at - QPointF(q["vx"], q["vy"]) * 0.03)
+            elif q["kind"] == "dust":
+                p.setBrush(faded("#d5d8e6", fade * 0.45))
+                p.drawEllipse(at, 4 + 7 * t, 3 + 5 * t)
+            elif q["kind"] == "charge":
+                p.setBrush(faded(YELLOW, math.sin(math.pi * t)))
+                p.drawEllipse(at, 2.4 * size, 2.4 * size)
+            elif q["kind"] == "heart":
+                s = 7 * size * min(t * 6, 1)
+                at += QPointF(math.sin(q["age"] * 4) * 4, 0)
+                heart = QPainterPath(at + QPointF(0, s))
+                heart.cubicTo(at + QPointF(-s * 1.7, -s * 0.2), at + QPointF(-s * 0.8, -s * 1.3),
+                              at + QPointF(0, -s * 0.4))
+                heart.cubicTo(at + QPointF(s * 0.8, -s * 1.3), at + QPointF(s * 1.7, -s * 0.2),
+                              at + QPointF(0, s))
+                p.setBrush(faded(PINK, min(fade * 2, 1)))
+                p.drawPath(heart)
+            elif q["kind"] == "zzz":
+                font = p.font()
+                font.setBold(True)
+                font.setPixelSize(int(10 + 8 * t))
+                p.setFont(font)
+                p.setPen(faded(WHITE, math.sin(math.pi * t)))
+                p.drawText(at, "z")
+            else:
+                p.setBrush(faded(CYAN, min(fade * 2, 1)))
+                p.drawEllipse(at, 2.6, 4)
