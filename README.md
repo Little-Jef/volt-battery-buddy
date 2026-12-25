@@ -2,6 +2,8 @@
 
 A little bat who lives on your Linux desktop, holds up your battery status, and can stop your laptop from charging past 80%.
 
+[![Downloads](https://img.shields.io/github/downloads/Little-Jef/volt-battery-buddy/total)](https://github.com/Little-Jef/volt-battery-buddy/releases) [![Tests](https://github.com/Little-Jef/volt-battery-buddy/actions/workflows/tests.yml/badge.svg)](https://github.com/Little-Jef/volt-battery-buddy/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 ![Volt in a Santa hat, as himself, and in a hacker outfit](docs/hero.png)
 
 ![Volt looking around, changing outfits, typing on his sign and hiding](docs/volt.gif)
@@ -39,11 +41,11 @@ To see if yours has the standard file:
 ls /sys/class/power_supply/BAT*/charge_control_end_threshold
 ```
 
-If you try it, please open an issue and say which laptop you have and whether charging really stopped.
+If you try it, please [open an issue](https://github.com/Little-Jef/volt-battery-buddy/issues) and say which laptop you have and whether charging really stopped.
 
 ## Install
 
-1. Download `volt-VERSION.tar.gz` from this project's **Releases** page and unpack it.
+1. Download `volt-VERSION.tar.gz` from the [Releases page](https://github.com/Little-Jef/volt-battery-buddy/releases/latest) and unpack it.
 2. Open a terminal in the unpacked folder and run:
 
    ```sh
