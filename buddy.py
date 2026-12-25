@@ -860,7 +860,7 @@ class Buddy(QWidget):
             return 16
         if self.state in ("sleep", "hang"):
             return 250
-        if self.rig.busy() or self.act or self.clock < self.petted_until:
+        if self.rig.busy() or self.act and self.state == "stand" or self.clock < self.petted_until:
             return 40
         if self.cursor_distance < 260 and self.clock - self.cursor_moved < 0.6:
             return 50

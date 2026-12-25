@@ -328,6 +328,11 @@ class VoltTest(unittest.TestCase):
         again = buddy.Buddy()  # still hiding after a restart
         again.timer.stop()
         self.assertEqual((again.state, again.feet.y()), ("tucked", edge + buddy.DIP))
+        frames = 0
+        while again.clock < 60:
+            again.step(again.pace() / 1000)
+            frames += 1
+        self.assertLess(frames / 60, 8)  # hiding should cost next to nothing
         self.volt.desktop.idle = 0
         self.volt.desktop.front = None
         self.volt.clicked()
