@@ -14,17 +14,17 @@ import sys
 import time
 from collections import deque, namedtuple
 
-from PyQt6.QtCore import QLockFile, QPointF, Qt, QTimer
+from PyQt6.QtCore import QLockFile, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
 from desktop import Desktop
 from panel import Panel
+from rig import ANCHOR as FEET
+from rig import CANVAS as SIZE
 from rig import Rig, clamp
 
-SIZE = 290                 # the invisible canvas Volt is drawn on
-FEET = QPointF(145, 205)   # where his feet are on that canvas
 HEADROOM = 206             # space he needs above a window to stand on it
 HALF = 62                  # half the width of his sign
 SLEEP_AFTER = 180          # seconds without mouse or keyboard
@@ -76,6 +76,10 @@ class Buddy(QWidget):
         self.last_ride = None
         self.warned_low = False
         self.next_puff = self.next_log = 0.0
+        self.cursor_distance = 1e9
+        self.was_still = False
+        self.last_push = 0.0       # when something last gave him a jolt
+        self.away = 0.0            # seconds since you last touched the computer
 
         self.perch = self.floor()
         self.feet = QPointF(self.perch.right, self.perch.y)
@@ -124,11 +128,15 @@ class Buddy(QWidget):
 
     def place(self):
         """Move the canvas so Volt's feet land in the right spot."""
-        self.move(round(self.feet.x() - FEET.x()),
-                  max(round(self.feet.y() - FEET.y()), self.area().top()))
+        x = round(self.feet.x() - FEET.x())
+        y = max(round(self.feet.y() - FEET.y()), self.area().top())
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
 
     # --- changing what he's doing ---------------------------------------
     def go(self, state):
+        if state not in ("walk", "sleep"):
+            self.last_push = self.clock
         self.state, self.since = state, self.clock
         if state != "walk":
             self.rig.stride = None
@@ -178,6 +186,7 @@ class Buddy(QWidget):
         if self.info["plugged"] != old["plugged"]:
             if self.info["plugged"]:
                 self.say("Yum, power!")
+                self.last_push = self.clock
                 self.do("zap", 0.6)
                 self.rig.shake = 0.5
                 self.rig.burst("spark", 22)
@@ -206,8 +215,8 @@ class Buddy(QWidget):
             hide = window.fullscreen
             if hide == self.isVisible():
                 self.setVisible(not hide)
-        away = self.desktop.idle_seconds() > SLEEP_AFTER
-        if away and self.state == "stand" and not self.panel.opened:
+        self.away = self.desktop.idle_seconds()
+        if self.away > SLEEP_AFTER and self.state == "stand" and not self.panel.opened:
             self.act = None
             self.go("sleep")
         if (self.state not in ("stand", "walk") or self.settings.get("stay")
@@ -263,23 +272,30 @@ class Buddy(QWidget):
         if self.timer.interval() != pace:
             self.timer.setInterval(pace)
         if self.isVisible():
-            self.update()
+            still = self.state in ("stand", "sleep") and not self.rig.busy()
+            if still and self.was_still:
+                self.update(QRect(68, 10, 154, 204))  # just Volt, not the empty space around him
+            else:
+                self.update()
+            self.was_still = still
 
     def pace(self):
         """Milliseconds between frames. Slower when little is moving, to save battery."""
         if not self.isVisible():
             return 500
         saving = self.info["percent"] <= 20 and not self.info["plugged"]
-        if self.state not in ("stand", "sleep") or self.held_by is not None or self.rig.busy():
-            return 33 if saving else 16
-        if self.last_ride and self.velocity.manhattanLength() > 5:
+        travelling = self.state not in ("stand", "sleep") or self.velocity.manhattanLength() > 5
+        if travelling or self.held_by is not None:
+            return 33 if saving or self.state == "walk" else 16
+        if self.clock - self.last_push < 0.7:  # just clicked, landed or startled
             return 16
         if self.state == "sleep":
-            return 125
-        if self.act or self.clock < self.petted_until or self.rig.value["glow"] > 0.5:
-            return 40
-        near = QPointF(QCursor.pos()) - self.feet
-        return 40 if math.hypot(near.x(), near.y() + 70) < 320 else 100
+            return 200
+        if self.rig.busy() or self.act or self.clock < self.petted_until:
+            return 33
+        if self.cursor_distance < 260:
+            return 50
+        return 130 if self.away < 30 else 250
 
     def step(self, dt):
         self.clock += dt
@@ -307,7 +323,8 @@ class Buddy(QWidget):
         busy = self.panel.opened or self.clock < self.petted_until
         if self.act and self.clock - self.act_start >= self.act_time:
             self.act = None
-            self.next_act = self.clock + random.uniform(3, 9)
+            # Nobody watching? Then there's no need to show off.
+            self.next_act = self.clock + random.uniform(5, 13) * (1 if self.away < 30 else 3)
         elif not self.act and not busy and self.clock > self.next_act:
             act = random.choice(list(FIDGETS))
             self.do(act, FIDGETS[act])
@@ -330,7 +347,7 @@ class Buddy(QWidget):
         pace = 78 * max(ramp, 0.2)
         if abs(gap) < 2 or self.panel.opened or self.clock < self.petted_until:
             self.go("stand")
-            self.next_walk = self.clock + random.uniform(8, 24)
+            self.next_walk = self.clock + random.uniform(15, 40) * (1 if self.away < 30 else 3)
             return
         self.feet += QPointF(math.copysign(min(pace * dt, abs(gap)), gap), 0)
         self.offset = self.feet.x() - self.perch.origin
@@ -444,6 +461,7 @@ class Buddy(QWidget):
 
         cursor = QPointF(QCursor.pos()) - (self.feet - QPointF(0, 75))
         distance = max(math.hypot(cursor.x(), cursor.y()), 1)
+        self.cursor_distance = distance
         rig.look = cursor / distance * min(distance / 90, 1)
         if distance < 420:
             aim["turn"] = clamp(cursor.x() / 260, -0.6, 0.6)
@@ -574,7 +592,7 @@ class Buddy(QWidget):
             pages.append(f"{battery.format_hours(info['hours'])} {tail}")
         if self.settings.get("limit") in ("80", "70"):
             pages.append(f"Limit {self.settings['limit']}%")
-        return f"{info['percent']}%", pages[int(self.clock / 6) % len(pages)]
+        return f"{info['percent']}%", pages[int(self.clock / 8) % len(pages)]
 
     def paintEvent(self, _event):
         p = QPainter(self)
@@ -647,6 +665,7 @@ class Buddy(QWidget):
         self.stroke_at = None
 
     def clicked(self):
+        self.last_push = self.clock
         self.rig.kick(squash=-6.5, swing=random.choice((-110, 110)))
         self.rig.burst("spark", 18)
         if self.state == "stand":

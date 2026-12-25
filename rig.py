@@ -7,9 +7,10 @@ Positions are measured from the point between Volt's feet; up is negative.
 import math
 import random
 
+import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QLinearGradient, QPainterPath, QPen, QPolygonF,
-                         QRadialGradient)
+from PyQt6.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen,
+                         QPixmap, QPolygonF, QRadialGradient)
 
 # name: (starting value, stiffness, damping). Lower damping wobbles for longer.
 SPRINGS = {
@@ -32,6 +33,12 @@ SPRINGS = {
     "curve": (0.6, 200, 20), "gape": (0, 240, 22), "blush": (0.2, 60, 15), "joy": (0, 220, 26),
 }
 
+STIFFNESS = np.array([v[1] for v in SPRINGS.values()], float)
+DAMPING = np.array([v[2] for v in SPRINGS.values()], float)
+# Slower than this counts as still. Angles can creep faster unnoticed than sizes can.
+STILL = np.array([{"lean": 9, "spin": 9, "tilt": 9, "ear_l": 12, "ear_r": 12, "swing": 9, "hop": 6,
+                   "nod": 6, "brow": 12, "brow_y": 6}.get(name, 0.25) for name in SPRINGS])
+
 # eyes open, pupil size, brow angle, brow height, smile, mouth open, blush, happy-closed eyes
 MOODS = {
     "calm":      (1.00, 1.00, 0, 0, 0.6, 0.0, 0.20, 0),
@@ -52,6 +59,7 @@ WING, WING_DARK = QColor("#8f6ddb"), QColor("#5b3f9e")
 PINK, YELLOW, CYAN, GREEN = QColor("#ff79c6"), QColor("#f1fa8c"), QColor("#8be9fd"), QColor("#50fa7b")
 ORANGE, RED, WHITE = QColor("#ffb86c"), QColor("#ff5555"), QColor("#f8f8f2")
 NO_PEN = Qt.PenStyle.NoPen
+CANVAS, ANCHOR = 290, QPointF(145, 205)  # canvas size, and where his feet are on it
 MIDDLE = -60  # height of the point he spins around
 
 
@@ -93,6 +101,9 @@ class Rig:
         self.hot = False
         self.page = self.next_page = ("", "", 0)  # big text, small text, battery percent
         self.flip = 1.0
+        self.moving = False
+        self.pictures = None  # body and sign, kept while he's standing still
+        self.pictures_of = None
 
     # --- controls -------------------------------------------------------
     def aim(self, **targets):
@@ -153,14 +164,19 @@ class Rig:
         self.clock += dt
         self.flap = (self.flap + dt * self.flap_rate) % 1
         self.shake = max(self.shake - dt, 0)
-        left = dt
-        while left > 1e-6:  # small slices keep stiff springs stable at low frame rates
-            h = min(left, 0.008)
-            left -= h
-            for name, (_start, stiffness, damping) in SPRINGS.items():
-                pull = (self.target[name] - self.value[name]) * stiffness
-                self.speed[name] += (pull - self.speed[name] * damping) * h
-                self.value[name] += self.speed[name] * h
+        value, speed, target = (np.array([d[name] for name in SPRINGS])
+                                for d in (self.value, self.speed, self.target))
+        settled = not speed.any() and not (target - value).any()
+        slices = 0 if settled else math.ceil(dt / 0.009)  # small, to keep stiff springs stable
+        h = dt / max(slices, 1)
+        for _ in range(slices):
+            speed += ((target - value) * STIFFNESS - speed * DAMPING) * h
+            value += speed * h
+        rest = (np.abs(speed) < STILL * 0.02) & (np.abs(target - value) < STILL * 0.004)
+        value[rest], speed[rest] = target[rest], 0
+        self.value = dict(zip(SPRINGS, value.tolist()))
+        self.speed = dict(zip(SPRINGS, speed.tolist()))
+        self.moving = bool((np.abs(speed) > STILL).any())
         follow = 1 - math.exp(-dt * 14)
         self.gaze += (self.look - self.gaze) * follow
         if self.clock >= self.blink_at:
@@ -188,9 +204,7 @@ class Rig:
             return True
         if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
             return True
-        size = {"lean": 40, "spin": 40, "tilt": 40, "ear_l": 40, "ear_r": 40, "swing": 25,
-                "hop": 40, "nod": 40, "brow": 40, "brow_y": 20}
-        return any(abs(self.speed[n]) > size.get(n, 1) * 0.12 for n in SPRINGS)
+        return self.moving
 
     # --- drawing --------------------------------------------------------
     def paint(self, p):
@@ -199,6 +213,36 @@ class Rig:
         breath = math.sin(self.clock * (1.3 if self.asleep else 2.2))
         self.paint_aura(p, v)
         self.paint_particles(p, behind=True)
+        if self.busy() or self.dizzy or v["glow"] > 0.03:
+            self.paint_volt(p, v, breath)
+        else:
+            self.paint_still(p, v, breath)
+        self.paint_particles(p, behind=False)
+
+    def paint_still(self, p, v, breath):
+        """Standing still, he only breathes, so stretch a saved picture instead of redrawing."""
+        looks = (self.page, self.asleep, self.hot, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
+                 *(round(x, 1 if still > 1 else 2) for x, still in zip(v.values(), STILL)))
+        if looks != self.pictures_of:
+            self.pictures_of, self.pictures = looks, []
+            for part in ("body", "sign"):
+                picture = QPixmap(CANVAS, CANVAS)
+                picture.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(picture)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.translate(ANCHOR)
+                self.paint_volt(painter, v, 0, part)
+                painter.end()
+                self.pictures.append(picture)
+        stretch = breath * (0.022 if self.asleep else 0.010)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.scale(1 - stretch * 0.62, 1 + stretch)
+        p.drawPixmap(-ANCHOR, self.pictures[0])
+        p.restore()
+        p.drawPixmap(-ANCHOR, self.pictures[1])
+
+    def paint_volt(self, p, v, breath, part="all"):
         p.save()
         if self.shake > 0:
             p.translate(3 * math.sin(self.clock * 90), 1.5 * math.cos(self.clock * 77))
@@ -210,15 +254,16 @@ class Rig:
         squash = clamp(v["squash"] + breath * (0.022 if self.asleep else 0.010), -0.38, 0.2)
         p.scale(1 - squash * 0.62, 1 + squash)
 
-        self.paint_cable(p, v)
-        for side in (-1, 1):
-            self.paint_wing(p, v, side)
-        self.paint_feet(p, v)
-        self.paint_body(p, v)
+        if part != "sign":
+            self.paint_cable(p, v)
+            for side in (-1, 1):
+                self.paint_wing(p, v, side)
+            self.paint_feet(p, v)
+            self.paint_body(p, v)
         sway = math.radians(v["swing"])
         hands = [QPointF(s * 46 + math.sin(sway) * 8, -121 + s * math.sin(sway) * 40 - breath * 0.8)
                  for s in (-1, 1)]
-        for side, hand in zip((-1, 1), hands):
+        for side, hand in zip((-1, 1), hands if part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
             arm.quadTo(QPointF(side * 50, -66), hand)
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -226,14 +271,15 @@ class Rig:
             p.drawPath(arm)
             p.setPen(round_pen("#a67bee", 7))
             p.drawPath(arm)
-        self.paint_head(p, v, breath)
-        self.paint_sign(p, v, breath)
-        for side, hand in zip((-1, 1), hands):
-            p.setPen(QPen(DEEP, 1.5))
-            p.setBrush(PURPLE)
-            p.drawEllipse(hand, 6, 6)
+        if part != "sign":
+            self.paint_head(p, v, breath)
+        if part != "body":
+            self.paint_sign(p, v, breath)
+            for hand in hands:
+                p.setPen(QPen(DEEP, 1.5))
+                p.setBrush(PURPLE)
+                p.drawEllipse(hand, 6, 6)
         p.restore()
-        self.paint_particles(p, behind=False)
 
     def paint_aura(self, p, v):
         if v["glow"] < 0.03:
