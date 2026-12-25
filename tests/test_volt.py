@@ -335,7 +335,7 @@ class VoltTest(unittest.TestCase):
 
     def test_only_bored_when_allowed(self):
         self.run_for(1)
-        self.volt.last_attention = -buddy.BORED_AFTER
+        self.volt.last_attention = -601
         self.volt.cursor_moved = self.volt.clock
         self.assertTrue(self.volt.bored())
         for name in ("quiet", "stay"):
@@ -344,6 +344,94 @@ class VoltTest(unittest.TestCase):
             self.volt.settings[name] = False
         self.volt.night = True
         self.assertFalse(self.volt.bored())
+
+    def test_every_size_fits_on_windows_and_floor(self):
+        for size, k in buddy.SCALES.items():
+            self.volt.desktop.front = None
+            self.volt.panel.set_option("size", size)
+            self.run_for(5)
+            self.assertEqual(self.volt.feet.y(), self.area.bottom() + 1)
+            self.assertEqual(self.volt.width(), math.ceil(290 * k))
+            self.window()
+            self.run_for(6)
+            self.assertEqual(self.volt.feet.y(), 350)
+            self.volt.settings["bedtime"] = 14
+            self.volt.next_walk = 1e9
+            self.volt.desktop.idle = 70
+            self.run_for(10)
+            self.assertEqual((self.volt.state, self.volt.feet.y()),
+                             ("hang", self.area.top() + 120 * k))
+            self.volt.desktop.idle = 0
+            self.volt.settings["bedtime"] = 23
+            self.run_for(4)
+
+    def test_bedtime_choices(self):
+        for bedtime, hour, night in ((23, 22, False), (23, 23, True), (23, 5, True), (23, 6, False),
+                                     (0, 23, False), (0, 0, True), (21, 21, True), (None, 2, False)):
+            self.volt.settings["bedtime"], self.hour = bedtime, hour
+            self.volt.check_time()
+            self.assertEqual(self.volt.night, night, (bedtime, hour))
+
+    def test_calm_moves_less_than_playful(self):
+        moves = {}
+        for energy in ("calm", "playful"):
+            self.volt.panel.set_option("energy", energy)
+            self.run_for(20)
+            last, count = self.volt.act, 0
+            for _ in range(6000):
+                self.volt.step(0.05)
+                count += self.volt.act != last and self.volt.act is not None
+                last = self.volt.act
+            moves[energy] = count
+        self.assertLess(moves["calm"] * 2, moves["playful"])
+        self.assertEqual(buddy.ENERGY["calm"][2], math.inf)
+
+    def test_panel_opens_counts_up_and_only_works_while_open(self):
+        self.run_for(2)
+        p = self.volt.panel
+        self.volt.toggle_panel()
+        self.assertEqual(p.picture.toImage().pixelColor(0, 0).alpha(), 0)  # round corners
+        QTest.qWait(1300)
+        self.assertEqual(p.values["percent"].text(), "60%")
+        self.assertEqual(p.values["hours"].text(), "3h 00m")
+        self.assertFalse(p.gauge_timer.isActive())
+        p.tabs.button(1).click()
+        QTest.qWait(900)
+        self.assertTrue(p.gauge_timer.isActive())
+        self.assertIsNotNone(p.gauges["cpu"].value)
+        p.pop_close()
+        QTest.qWait(400)
+        self.assertFalse(p.gauge_timer.isActive() or p.isVisible())
+
+    def test_charging_sparks_come_in_waves(self):
+        self.battery.update(plugged=True, status="Charging")
+        self.run_for(20)
+        surging = sparks = 0
+        for _ in range(60 * 48):
+            self.volt.next_act = self.volt.next_walk = self.volt.clock + 99
+            self.volt.step(1 / 60)
+            surging += self.volt.rig.surge > 0
+            sparks += any(q["kind"] == "charge" for q in self.volt.rig.particles)
+        self.assertAlmostEqual(surging / (60 * 48), 2.6 / 12, delta=0.03)
+        self.assertTrue(0 < sparks < 60 * 48 * 0.35)
+
+    def test_time_left_counts_to_the_limit(self):
+        info = {"plugged": True, "percent": 60, "hours": 1.0}
+        self.assertEqual(battery.time_left(info, "80"), ("to 80%", 0.5))
+        self.assertEqual(battery.time_left(info, "100"), ("to full", 1.0))
+        self.assertEqual(battery.time_left(info | {"percent": 80}, "80"), ("to 80%", None))
+        self.assertEqual(battery.time_left(info | {"plugged": False}, "80"), ("left", 1.0))
+
+    def test_battery_story(self):
+        now = 1_800_000_000
+        points = [(now - 9000, 70, 1), (now - 7000, 80, 1), (now - 3600, 80, 2),
+                  (now - 1800, 73, 2), (now - 10, 66, 2)]
+        for gap in range(0, 3600, 600):
+            points.append((now - gap - 5, 66 + 14 * gap / 3600, 2))
+        text = battery.tell_story(sorted(points), False, now)
+        self.assertIn("On battery since", text)
+        self.assertRegex(text, "Using about 1[34567]% an hour")
+        self.assertEqual(battery.tell_story([], True, now), "Just plugged in.")
 
     def test_nap_lasts_until_clicked(self):
         self.run_for(3)

@@ -29,6 +29,7 @@ SPRINGS = {
     "tuck": (0, 160, 18),    # feet pulled up in flight
     "glow": (0, 40, 12),
     "pat": (0, 120, 17),     # one hand: 0 on the sign, 1 on his belly
+    "point": (0, 120, 17),   # -1 or 1: points that way with one hand
     "fan": (0, 120, 17),     # one wing raised to fan his face
     "hang": (0, 90, 16),     # upside down: keeps the sign readable
     "plug": (0, 90, 12),     # charging cable: 0 away, 1 plugged in
@@ -117,6 +118,8 @@ class Rig:
         self.gaze = QPointF()
         self.blink_at, self.blink = 2.0, 0.0
         self.dizzy = self.asleep = False
+        self.surge = 0.0         # a wave of power coming in from the charger, 0 to 1
+        self.aura = None
         self.shake = 0.0
         self.whirl = 0.0         # pirouette, in turns
         self.toss = 0.0          # sign thrown up and caught, 0 to 1
@@ -127,6 +130,7 @@ class Rig:
         self.pictures_of = None
         self.wings = {}       # wing pictures by pose, since the same poses come round again
         self.sign, self.sign_of = None, None
+        self.scale = 1.0      # how big he's drawn, so saved pictures are sharp enough
 
     # --- controls -------------------------------------------------------
     def aim(self, **targets):
@@ -144,6 +148,11 @@ class Rig:
         dvx, dvy = clamp(dvx, -1500, 1500), clamp(dvy, -1500, 1500)
         self.kick(swing=-dvx * 0.55, ear_l=-dvx * 0.5 - dvy * 0.25, ear_r=-dvx * 0.5 + dvy * 0.25,
                   tilt=-dvx * 0.12, squash=dvy * 0.0012)
+
+    def resize(self, scale):
+        self.scale = scale
+        self.pictures_of = None
+        self.wings.clear()
 
     def show(self, big, small, percent, icon=""):
         """Change the sign. New words flip into view; the bar just updates."""
@@ -227,7 +236,8 @@ class Rig:
 
     def busy(self):
         """Whether anything is moving enough to need smooth drawing."""
-        if self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0 or self.stride is not None:
+        if self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0 \
+                or self.stride is not None or self.surge > 0:
             return True
         if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
             return True
@@ -242,7 +252,7 @@ class Rig:
         breath = math.sin(self.clock * (1.3 if self.asleep else 2.2))
         self.paint_aura(p, v)
         self.paint_particles(p, behind=True)
-        if self.busy() or self.dizzy or v["glow"] > 0.03:
+        if self.busy() or self.dizzy:
             self.paint_volt(p, v, breath)
         else:
             self.paint_still(p, v, breath)
@@ -262,7 +272,9 @@ class Rig:
         if looks != self.pictures_of:
             self.pictures_of, self.pictures = looks, []
             for part in ("body", "sign"):
-                picture = QPixmap(CANVAS, CANVAS)
+                sharp = max(self.scale, 1)
+                picture = QPixmap(math.ceil(CANVAS * sharp), math.ceil(CANVAS * sharp))
+                picture.setDevicePixelRatio(sharp)
                 picture.fill(Qt.GlobalColor.transparent)
                 painter = QPainter(picture)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -271,8 +283,8 @@ class Rig:
                 painter.end()
                 self.pictures.append(picture)
         stretch = breath * (0.022 if self.asleep else 0.010)
-        p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.save()
         toes = 2 * MIDDLE * clamp(v["hang"], 0, 1)  # stretch away from whatever he's holding on to
         p.translate(0, toes)
         p.scale(1 - stretch * 0.62, 1 + stretch)
@@ -306,6 +318,10 @@ class Rig:
         if v["pat"] > 0.02:  # lets go with one hand to pat his belly
             tap = abs(math.sin(self.clock * 7)) * 5
             hands[1] += (QPointF(13 + tap, -26) - hands[1]) * clamp(v["pat"], 0, 1)
+        if abs(v["point"]) > 0.02:
+            which = 1 if v["point"] > 0 else 0
+            away = QPointF((78 if which else -78), -70 + 2 * math.sin(self.clock * 5))
+            hands[which] += (away - hands[which]) * clamp(abs(v["point"]), 0, 1)
         for side, hand in zip((-1, 1), hands if part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
             bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
@@ -328,14 +344,19 @@ class Rig:
     def paint_aura(self, p, v):
         if v["glow"] < 0.03:
             return
-        strength = v["glow"] * (0.24 + 0.08 * math.sin(self.clock * 3))
-        glow = QRadialGradient(QPointF(0, MIDDLE - v["hop"]), 100)
-        glow.setColorAt(0, faded(YELLOW, strength))
-        glow.setColorAt(0.55, faded(GREEN, strength * 0.4))
-        glow.setColorAt(1, faded(GREEN, 0))
-        p.setPen(NO_PEN)
-        p.setBrush(QBrush(glow))
-        p.drawEllipse(QPointF(0, MIDDLE - v["hop"]), 100, 100)
+        if self.aura is None:
+            self.aura = QPixmap(200, 200)
+            self.aura.fill(Qt.GlobalColor.transparent)
+            glow = QRadialGradient(QPointF(100, 100), 100)
+            glow.setColorAt(0, faded(YELLOW, 0.4))
+            glow.setColorAt(0.55, faded(GREEN, 0.16))
+            glow.setColorAt(1, faded(GREEN, 0))
+            painter = QPainter(self.aura)
+            painter.fillRect(0, 0, 200, 200, QBrush(glow))
+            painter.end()
+        p.setOpacity(clamp(v["glow"] * (0.6 + 0.12 * math.sin(self.clock * 1.5) + 0.25 * self.surge), 0, 1))
+        p.drawPixmap(QPointF(-100, MIDDLE - v["hop"] - 100), self.aura)
+        p.setOpacity(1)
 
     def paint_cable(self, p, v):
         reach = v["plug"]
@@ -352,10 +373,10 @@ class Rig:
             p.setPen(QPen(QBrush(fade), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawPath(cable)
         p.setPen(NO_PEN)
-        if v["glow"] > 0.2:  # pulses of power travelling along the cable
+        if self.surge > 0:  # pulses of power travelling along the cable
             for i in range(3):
                 t = (self.clock * 0.9 + i / 3) % 1
-                p.setBrush(faded(YELLOW, math.sin(math.pi * t) * v["glow"]))
+                p.setBrush(faded(YELLOW, math.sin(math.pi * t) * self.surge))
                 p.drawEllipse(cable.pointAtPercent(t), 3.2, 3.2)
         p.setBrush(QColor("#d5d8e6"))
         p.drawRoundedRect(QRectF(end.x() - 13, end.y() - 6, 15, 12), 3, 3)
@@ -377,7 +398,9 @@ class Rig:
         if picture is None:
             if len(self.wings) > 90:
                 self.wings.clear()
-            picture = QPixmap(116, 176)
+            sharp = max(self.scale, 1)
+            picture = QPixmap(math.ceil(116 * sharp), math.ceil(176 * sharp))
+            picture.setDevicePixelRatio(sharp)
             picture.fill(Qt.GlobalColor.transparent)
             painter = QPainter(picture)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -458,7 +481,7 @@ class Rig:
         p.drawPolygon(bolt)
         if v["glow"] > 0.03:
             p.setPen(QPen(faded(ORANGE, v["glow"]), 1.5))
-            p.setBrush(faded(YELLOW, v["glow"] * (0.8 + 0.2 * math.sin(self.clock * 6))))
+            p.setBrush(faded(YELLOW, v["glow"] * (0.8 + 0.2 * self.surge)))
             p.drawPolygon(bolt)
 
     def paint_head(self, p, v, breath):
@@ -599,10 +622,10 @@ class Rig:
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.drawPixmap(QPointF(-64, -30), self.sign)
         big, small, percent, icon = self.page
-        if small and not icon and v["glow"] > 0.2 and percent < 100:
-            x = -50 + (self.clock * 45) % max(percent, 6)  # shimmers along the bar while charging
+        if small and not icon and self.surge > 0 and percent < 100:
+            x = -50 + (self.clock * 45) % max(percent, 6)  # shimmers along the bar
             p.setPen(NO_PEN)
-            p.setBrush(faded(WHITE, 0.75 * v["glow"]))
+            p.setBrush(faded(WHITE, 0.75 * self.surge))
             p.drawEllipse(QPointF(x, 20.5), 3, 2)
         p.restore()
 

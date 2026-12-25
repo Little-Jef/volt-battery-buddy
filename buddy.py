@@ -35,10 +35,13 @@ HALF = 62                  # half the width of his sign
 SLEEP_AFTER = 180          # seconds without mouse or keyboard
 GRAVITY = 2600
 SLIP_SPEED = 2600          # how fast a window must be yanked to throw him off
-BEDTIME, MORNING = 23, 6    # hours of the day
+BEDTIME, MORNING = 23, 6    # hours of the day (bedtime can be changed in the panel)
 NAP_AT_NIGHT = 60          # he nods off sooner after bedtime
 HOT, COOL = 82, 72         # Celsius: starts and stops feeling the heat
-BORED_AFTER = 600          # seconds without attention before he might chase your mouse
+SURGE_EVERY, SURGE_TIME = 12, 2.6  # seconds between waves of charging sparks, and how long
+SCALES = {"small": 0.8, "medium": 1.0, "large": 1.25}
+# Energy: how long between fidgets, between walks, and before he gets bored (in seconds)
+ENERGY = {"calm": (2.5, 3, math.inf), "normal": (1, 1, 600), "playful": (0.55, 0.5, 240)}
 PET_DISTANCE = 170         # how much stroking counts as petting
 
 # Things he does now and then while standing around, and how long they take.
@@ -74,17 +77,15 @@ class Buddy(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Volt")
-        self.setFixedSize(SIZE, SIZE)
         self.setMouseTracking(True)
 
         self.desktop = Desktop()
-        self.desktop.catch_clicks_in(int(self.winId()), [
-            (FEET.x() - 64, FEET.y() - 181, 128, 60),   # the sign
-            (FEET.x() - 50, FEET.y() - 121, 100, 124)])  # Volt
         self.settings = battery.load_settings()
         self.info = battery.read()
 
         self.rig = Rig()
+        self.plugged_at = 0.0
+        self.fit()
         self.clock = 0.0
         self.state, self.since = "stand", 0.0
         self.act, self.act_start, self.act_time, self.act_then = None, 0.0, 0.0, None
@@ -142,6 +143,9 @@ class Buddy(QWidget):
         self.panel = Panel(self.settings)
         self.panel.limit_changed.connect(self.limit_changed)
         self.panel.stay_changed.connect(self.set_stay)
+        self.panel.setting_changed.connect(self.setting_changed)
+        self.panel.thermometer = self.senses.temperature
+        self.panel.origin = lambda: self.above(149)
         self.panel.quit_clicked.connect(self.leave)
 
         self.say("Hi! I'm Volt")
@@ -151,26 +155,42 @@ class Buddy(QWidget):
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.start(16)
 
+    # --- size -----------------------------------------------------------
+    def fit(self):
+        """Match the canvas and clickable area to the chosen size."""
+        self.scale = k = SCALES.get(self.settings.get("size"), 1.0)
+        self.half, self.headroom = HALF * k, HEADROOM * k
+        self.setFixedSize(math.ceil(SIZE * k), math.ceil(SIZE * k))
+        self.rig.resize(k)
+        self.desktop.catch_clicks_in(int(self.winId()), [
+            [n * k for n in box] for box in (
+                (FEET.x() - 64, FEET.y() - 181, 128, 60),     # the sign
+                (FEET.x() - 50, FEET.y() - 121, 100, 124))])  # Volt
+
+    def above(self, height):
+        """The spot this far above his feet, whatever his size."""
+        return self.feet - QPointF(0, height * self.scale)
+
     # --- places to stand ------------------------------------------------
     def area(self):
         return QApplication.primaryScreen().availableGeometry()
 
     def floor(self):
         a = self.area()
-        return Perch(None, a.left() + HALF, a.right() - HALF, a.bottom() + 1, 0)
+        return Perch(None, a.left() + self.half, a.right() - self.half, a.bottom() + 1, 0)
 
     def on_screen(self, spot):
         a = self.area()
-        return QPointF(clamp(spot.x(), a.left() + HALF, a.right() - HALF),
-                       clamp(spot.y(), a.top() + HEADROOM - 20, a.bottom() + 1))
+        return QPointF(clamp(spot.x(), a.left() + self.half, a.right() - self.half),
+                       clamp(spot.y(), a.top() + self.headroom - 20, a.bottom() + 1))
 
     def perch_on(self, window):
         """The top edge of a window, or None if Volt doesn't fit there."""
         a = self.area()
-        left = max(window.x, a.left()) + HALF
-        right = min(window.x + window.width, a.right()) - HALF
+        left = max(window.x, a.left()) + self.half
+        right = min(window.x + window.width, a.right()) - self.half
         fits = (window.kind == "normal" and not window.maximized and not window.fullscreen
-                and a.top() + HEADROOM <= window.y <= a.bottom() - 20 and right - left >= 20)
+                and a.top() + self.headroom <= window.y <= a.bottom() - 20 and right - left >= 20)
         return Perch(window.id, left, right, window.y, window.x) if fits else None
 
     def landing_spot(self):
@@ -178,12 +198,12 @@ class Buddy(QWidget):
 
     def ceiling(self):
         """Where he hangs. He's upside down, so his toes are 120 pixels above his usual feet."""
-        return self.floor()._replace(y=self.area().top() + 120)
+        return self.floor()._replace(y=self.area().top() + 120 * self.scale)
 
     def place(self):
         """Move the canvas so Volt's feet land in the right spot."""
-        x = round(self.feet.x() - FEET.x())
-        y = max(round(self.feet.y() - FEET.y()), self.area().top())
+        x = round(self.feet.x() - FEET.x() * self.scale)
+        y = max(round(self.feet.y() - FEET.y() * self.scale), self.area().top())
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
 
@@ -260,6 +280,7 @@ class Buddy(QWidget):
         old, self.info = self.info, battery.read()
         if self.info["plugged"] != old["plugged"]:
             if self.info["plugged"]:
+                self.plugged_at = self.clock
                 self.say("Yum, power!")
                 self.last_push = self.clock
                 self.do("zap", 0.6)
@@ -313,7 +334,7 @@ class Buddy(QWidget):
         if self.state not in ("stand", "walk"):
             return
         choices = ["flip", "whirl", "toss"]
-        if not self.settings.get("stay") and self.feet.y() - self.area().top() > 460:
+        if not self.settings.get("stay") and self.feet.y() - self.area().top() > 460 * self.scale:
             choices.append("loop")
         self.trick = name or random.choice([c for c in choices if c != self.trick])
         self.interrupt()
@@ -340,14 +361,14 @@ class Buddy(QWidget):
             return
         ease = t * t * (3 - 2 * t)
         if self.trick == "flip":
-            self.feet = start - QPointF(0, 105 * math.sin(math.pi * t))
+            self.feet = start - QPointF(0, 105 * self.scale * math.sin(math.pi * t))
             rig.value["spin"], rig.speed["spin"] = -360 * ease, 0
         elif self.trick == "whirl":
             rig.whirl = 3 * ease
         elif self.trick == "toss":
             rig.toss = t
         else:
-            angle, radius = math.tau * ease, 115
+            angle, radius = math.tau * ease, 115 * self.scale
             self.feet = start + QPointF(radius * math.sin(angle), radius * (math.cos(angle) - 1))
             rig.value["spin"], rig.speed["spin"] = -360 * ease, 0
 
@@ -385,14 +406,14 @@ class Buddy(QWidget):
             self.say("Got you!", 2.5)
             self.rig.burst("heart", 3, y=-95)
             self.chase_until = self.clock + 1.8
-        gap = 84 if self.caught else 135
+        gap = (84 if self.caught else 135) * self.scale
         area = self.area()
-        if self.cursor.x() + self.chase_side * gap > area.right() - HALF:
+        if self.cursor.x() + self.chase_side * gap > area.right() - self.half:
             self.chase_side = -1
-        elif self.cursor.x() + self.chase_side * gap < area.left() + HALF:
+        elif self.cursor.x() + self.chase_side * gap < area.left() + self.half:
             self.chase_side = 1
         bob = 7 * math.sin(self.clock * 5)
-        self.steer(self.on_screen(self.cursor + QPointF(self.chase_side * gap, 75 + bob)), dt)
+        self.steer(self.on_screen(self.cursor + QPointF(self.chase_side * gap, 75 * self.scale + bob)), dt)
 
     def release_bug(self):
         """Let a firefly out. Feed it to him, or he'll catch it himself."""
@@ -408,13 +429,13 @@ class Buddy(QWidget):
         if not self.bug.isVisible():
             return
         if self.state in ("stand", "walk", "hunt", "chase") and self.act != "munch":
-            gap = self.bug.spot - (self.feet - QPointF(0, 62))
-            if math.hypot(gap.x(), gap.y()) < (46 if self.state == "hunt" else 58):
+            gap = self.bug.spot - self.above(62)
+            if math.hypot(gap.x(), gap.y()) < (46 if self.state == "hunt" else 58) * self.scale:
                 self.eat()
                 return
         if self.state == "stand" and self.act in (None, *FIDGETS) and self.bug.alone > 7:
             if self.settings.get("stay"):
-                self.bug.home = self.feet - QPointF(0, 62)  # it wanders to him instead
+                self.bug.home = self.above(62)  # it wanders to him instead
             else:
                 self.interrupt()
                 self.go("hunt")
@@ -425,7 +446,7 @@ class Buddy(QWidget):
             self.bug.alone = 0.0
             self.launch(crouch=False)
             return
-        self.steer(self.bug.spot + QPointF(0, 62), dt, 700)
+        self.steer(self.bug.spot + QPointF(0, 62 * self.scale), dt, 700)
 
     def eat(self):
         self.bug.hide()
@@ -452,10 +473,29 @@ class Buddy(QWidget):
             self.napping = True
             self.go("sleep")
 
-    def set_quiet(self, quiet):
-        self.settings["quiet"] = quiet
-        battery.save_settings(self.settings)
-        self.say("Shhh..." if quiet else "Playtime!", 3)
+    @property
+    def energy(self):
+        return ENERGY.get(self.settings.get("energy"), ENERGY["normal"])
+
+    def setting_changed(self, name):
+        value = self.settings[name]
+        if name == "quiet":
+            self.say("Shhh..." if value else "Playtime!", 3)
+        elif name == "energy":
+            self.say({"calm": "Taking it easy", "playful": "Let's play!"}.get(value, "Feeling good"), 3)
+            self.next_act = self.next_walk = self.clock + 4
+        elif name == "bedtime":
+            self.say("No bedtime!" if value is None else "Good night plan", 3)
+            self.check_time()
+        elif name == "size":
+            self.say({"small": "Eep, tiny!", "large": "ROAR!"}.get(value, "Just right"), 3)
+            self.fit()
+            self.rig.kick(squash=5)
+            if self.settings.get("stay"):
+                self.settle()
+            else:
+                self.perch = self.floor()
+                self.launch(crouch=False)
 
     def leave(self):
         if self.panel.job:  # don't disappear halfway through changing the charge limit
@@ -477,7 +517,8 @@ class Buddy(QWidget):
             chase.setEnabled(not self.settings.get("stay"))
             menu.addAction("Take a nap", self.nap)
         menu.addSeparator()
-        for name, on, change in (("Quiet mode", self.settings.get("quiet", False), self.set_quiet),
+        for name, on, change in (("Quiet mode", self.settings.get("quiet", False),
+                                  self.panel.quiet.setChecked),
                                  ("Stay here", self.settings.get("stay", False),
                                   self.panel.stay.setChecked)):
             action = menu.addAction(name)
@@ -497,7 +538,7 @@ class Buddy(QWidget):
         way = 1 if room_right > room_left else -1
         room = max(room_right, room_left)
         far = room > 200 and not self.settings.get("stay")
-        x = self.feet.x() + way * (min(room, 380) if far else 92)
+        x = self.feet.x() + way * (min(room, 380) if far else 92 * self.scale)
         self.stick_offset = x - self.perch.origin
         self.stick.drop(QPointF(x, self.feet.y()))
 
@@ -506,7 +547,7 @@ class Buddy(QWidget):
             self.do("inspect", 4.2, self.finish_inspecting)
 
         if far:
-            self.do("spot", 1.1, lambda: self.launch(x=x - way * 88, then=inspect))
+            self.do("spot", 1.1, lambda: self.launch(x=x - way * 88 * self.scale, then=inspect))
         else:
             self.do("spot", 1.1, inspect)
 
@@ -589,7 +630,13 @@ class Buddy(QWidget):
 
     def check_time(self):
         hour = self.hour()
-        night = hour >= BEDTIME or hour < MORNING
+        bedtime = self.settings.get("bedtime", BEDTIME)
+        if bedtime is None:
+            night = False
+        elif bedtime < MORNING:  # midnight
+            night = bedtime <= hour < MORNING
+        else:
+            night = hour >= bedtime or hour < MORNING
         if night and not self.night:
             self.react("bedtime")
         self.night = night
@@ -705,6 +752,9 @@ class Buddy(QWidget):
                 box = QRect(-92, -205, 184, 214)
             if box and self.was_still:  # just Volt, not the empty space around him
                 offset = self.feet - QPointF(self.pos())
+                k = self.scale
+                box = QRect(math.floor(box.x() * k), math.floor(box.y() * k),
+                            math.ceil(box.width() * k) + 1, math.ceil(box.height() * k) + 1)
                 self.update(box.translated(round(offset.x()), round(offset.y())))
             else:
                 self.update()
@@ -718,7 +768,8 @@ class Buddy(QWidget):
             return 16
         if self.bug.isVisible() and self.state in ("stand", "walk"):
             return 33
-        saving = self.info["percent"] <= 20 and not self.info["plugged"]
+        saving = (self.settings.get("energy") == "calm"
+                  or self.info["percent"] <= 20 and not self.info["plugged"])
         travelling = self.state not in ("stand", "sleep", "hang") or self.velocity.manhattanLength() > 5
         if travelling or self.held_by is not None:
             return 33 if saving or self.state in ("walk", "snack") else 16
@@ -774,7 +825,7 @@ class Buddy(QWidget):
                 then()
                 return
             # Nobody watching? Then there's no need to show off.
-            self.next_act = self.clock + random.uniform(7, 18) * (1 if self.away < 30 else 3)
+            self.next_act = self.clock + random.uniform(7, 18) * self.energy[0] * (1 if self.away < 30 else 3)
         elif not self.act and not busy and self.next_reaction():
             return
         elif not self.act and not busy and self.clock > self.next_act:
@@ -797,7 +848,7 @@ class Buddy(QWidget):
 
     def bored(self):
         """Only chase when you're around, moving the mouse, and he isn't tired or saving power."""
-        return (self.clock - self.last_attention > BORED_AFTER and not self.settings.get("quiet")
+        return (self.clock - self.last_attention > self.energy[2] and not self.settings.get("quiet")
                 and not self.settings.get("stay") and not self.night and not self.hot
                 and not self.bug.isVisible() and self.clock - self.cursor_moved < 1
                 and (self.info["percent"] > 30 or self.info["plugged"]))
@@ -810,7 +861,7 @@ class Buddy(QWidget):
         pace = 78 * max(ramp, 0.2)
         if abs(gap) < 2 or self.queue or self.panel.opened or self.clock < self.petted_until:
             self.go("stand")
-            self.next_walk = self.clock + random.uniform(15, 40) * (1 if self.away < 30 else 3)
+            self.next_walk = self.clock + random.uniform(15, 40) * self.energy[1] * (1 if self.away < 30 else 3)
             return
         self.feet += QPointF(math.copysign(min(pace * dt, abs(gap)), gap), 0)
         self.offset = self.feet.x() - self.perch.origin
@@ -850,14 +901,14 @@ class Buddy(QWidget):
         v.setY(v.y() + GRAVITY * dt)
         v *= math.exp(-0.35 * dt)
         self.feet += v * dt
-        left, right, bottom = a.left() + 45, a.right() - 45, a.bottom() + 1
+        left, right, bottom = a.left() + 45 * self.scale, a.right() - 45 * self.scale, a.bottom() + 1
         if not left <= self.feet.x() <= right:
             self.feet.setX(clamp(self.feet.x(), left, right))
             v.setX(-v.x() * 0.55)
             self.rig.kick(squash=2)
             self.rig.burst("spark", 6, x=-40 if v.x() > 0 else 40)
-        if self.feet.y() < a.top() + 130:
-            self.feet.setY(a.top() + 130)
+        if self.feet.y() < a.top() + 130 * self.scale:
+            self.feet.setY(a.top() + 130 * self.scale)
             v.setY(abs(v.y()) * 0.4)
         age = self.clock - self.since
         if self.feet.y() >= bottom:
@@ -926,7 +977,7 @@ class Buddy(QWidget):
         droop = 14 if low else 0
         aim = dict(lean=0, spin=0, squash=0, hop=0, turn=0, nod=0, tilt=0, ear_l=-droop,
                    ear_r=droop, swing=0, spread=0, power=0, tuck=0,
-                   pat=0, fan=0, hang=0,
+                   pat=0, point=0, fan=0, hang=0,
                    glow=1 if plugged else 0, plug=1 if plugged and grounded else 0)
         mood = "worried" if low or self.offline or self.hot else "drowsy" if self.night else "calm"
         rig.flap_rate = 3.0
@@ -934,7 +985,7 @@ class Buddy(QWidget):
         spot = QPointF(QCursor.pos())
         if spot != self.cursor:
             self.cursor, self.cursor_moved = spot, self.clock
-        cursor = spot - (self.feet - QPointF(0, 75))
+        cursor = spot - self.above(75)
         distance = max(math.hypot(cursor.x(), cursor.y()), 1)
         self.cursor_distance = distance
         rig.look = cursor / distance * min(distance / 90, 1)
@@ -1026,23 +1077,29 @@ class Buddy(QWidget):
                     self.next_heart = self.clock + 0.35
                     rig.burst("heart", 1, x=random.choice((-46, 46)), y=-88)
             elif self.panel.opened and not self.act:
-                mood = "happy"
+                mood = "worried" if low else "happy"
+                if self.panel.chart.hover:
+                    self.point_at_panel(aim)
             elif self.bug.isVisible() and self.act in (None, *FIDGETS):
-                near = distance_to(self.bug.spot, self.feet - QPointF(0, 62)) < 190
+                near = distance_to(self.bug.spot, self.above(62)) < 190 * self.scale
                 aim.update(hop=9 * abs(math.sin(self.clock * 7)) if near else 0, ear_l=10,
                            ear_r=-10, spread=0.3 if near else 0)
                 mood = "happy" if near else "curious"
             if self.hot and random.random() < dt * 1.3:
                 rig.burst("sweat", x=random.choice((-34, 34)), y=-92)
         if self.bug.isVisible() and self.state in ("stand", "walk", "hunt"):
-            gap = self.bug.spot - (self.feet - QPointF(0, 75))
+            gap = self.bug.spot - self.above(75)
             far = max(math.hypot(gap.x(), gap.y()), 1)
             rig.look = gap / far
             if self.state == "stand":
                 aim["turn"] = clamp(gap.x() / 260, -0.9, 0.9)
         if self.state == "snack":
             mood = self.pose_act(aim, mood)
-        if plugged and grounded and info["status"] == "Charging" and random.random() < dt * 2.2:
+        # Power arrives in waves. In between he can rest, which costs far less than constant sparks.
+        t = (self.clock - self.plugged_at) % SURGE_EVERY / SURGE_TIME
+        charging = plugged and grounded and info["status"] == "Charging" and not rig.asleep
+        rig.surge = math.sin(math.pi * t) if charging and t < 1 else 0.0
+        if rig.surge and t < 0.7 and random.random() < dt * 5:
             rig.burst("charge")
         rig.aim(**aim)
         rig.mood(mood)
@@ -1054,6 +1111,10 @@ class Buddy(QWidget):
                     rig.burst("crumb", x=random.uniform(-6, 6), y=-58)
         big, small, icon = self.sign_text()
         rig.show(big, small, info["percent"], icon)
+
+    def point_at_panel(self, aim):
+        way = 1 if self.panel.geometry().center().x() > self.feet.x() else -1
+        aim.update(point=way, turn=way * 0.8, tilt=way * 4, swing=-way * 5)
 
     def pose_act(self, aim, mood):
         t = (self.clock - self.act_start) / self.act_time
@@ -1096,7 +1157,7 @@ class Buddy(QWidget):
             rig.look = QPointF(-1, 0.8)
             return "surprised" if t < 0.35 else "worried"
         if act in ("spot", "inspect"):
-            gap = self.stick.spot - (self.feet - QPointF(0, 75))
+            gap = self.stick.spot - self.above(75)
             way = math.copysign(1, gap.x())
             rig.look = QPointF(way * 0.9, 0.7)
             if act == "spot":
@@ -1119,7 +1180,7 @@ class Buddy(QWidget):
             return "worried"
         if act == "ping":
             if self.look_at is not None:
-                gap = self.look_at - (self.feet - QPointF(0, 75))
+                gap = self.look_at - self.above(75)
                 far = max(math.hypot(gap.x(), gap.y()), 1)
                 rig.look = gap / far
                 aim.update(turn=clamp(gap.x() / 300, -0.9, 0.9), nod=4)
@@ -1130,6 +1191,11 @@ class Buddy(QWidget):
             if t > 0.75 and random.random() < 0.08:
                 rig.burst("heart", 1, x=random.choice((-46, 46)), y=-88)
             return "happy" if t < 0.7 else "bliss"
+        if act == "present":
+            if t < 0.85:
+                self.point_at_panel(aim)
+            aim["hop"] = 6 * abs(math.sin(t * math.tau)) * (t < 0.5)
+            return "worried" if mood == "worried" else "happy"
         if act == "tada":
             aim.update(spread=swell, hop=5 * swell, tilt=6 * swell)
             return "bliss" if t > 0.25 else "happy"
@@ -1144,9 +1210,9 @@ class Buddy(QWidget):
         info = self.info
         pages = [{"Discharging": "On battery", "Not charging": "Plugged in"}.get(
             info["status"], info["status"]), f"Health {info['health']}%"]
-        if info["hours"] is not None:
-            tail = "left" if not info["plugged"] else "to full"
-            pages.append(f"{battery.format_hours(info['hours'])} {tail}")
+        tail, hours = battery.time_left(info, self.settings.get("limit"))
+        if hours is not None:
+            pages.append(f"{battery.format_hours(hours)} {tail}")
         if self.settings.get("limit") in ("80", "70"):
             pages.append(f"Limit {self.settings['limit']}%")
         pages = [(f"{info['percent']}%", page, "") for page in pages]
@@ -1161,6 +1227,7 @@ class Buddy(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Draw at the exact spot, not the nearest whole pixel, so slow moves look smooth.
         p.translate(self.feet - QPointF(self.pos()))
+        p.scale(self.scale, self.scale)
         self.rig.paint(p)
 
     # --- mouse ----------------------------------------------------------
@@ -1226,7 +1293,7 @@ class Buddy(QWidget):
 
     def feel(self, spot):
         """Stroking his head back and forth counts as petting. Passing by doesn't."""
-        x, y = spot.x() - FEET.x(), spot.y() - FEET.y()
+        x, y = spot.x() / self.scale - FEET.x(), spot.y() / self.scale - FEET.y()
         if self.stroke_at is None or self.clock - self.stroke_at[1] > 0.4:
             self.stroke = 0.0
         elif abs(x) < 46 and -112 < y < -34:
@@ -1260,6 +1327,8 @@ class Buddy(QWidget):
         self.panel.refresh(self.info)
         self.panel.refresh_chart()
         self.panel.pop_open()
+        if self.state == "stand":
+            self.do("present", 2.4)
 
     def called(self):
         """The icon was opened while he's already here."""
