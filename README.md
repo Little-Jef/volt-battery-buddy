@@ -178,7 +178,7 @@ Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) has ideas for every skill level
 python3 -m unittest discover tests   # run the tests
 python3 docs/make_pictures.py        # redraw the pictures above (needs Pillow)
 sh packaging/make_deb.sh             # build the .deb into dist/
-sh make_release.sh 2.1.0             # pack a whole release into dist/
+sh make_release.sh 2.2.0             # pack a whole release into dist/
 ```
 
 To collect read-only battery and desktop compatibility information:
