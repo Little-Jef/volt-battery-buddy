@@ -1,21 +1,21 @@
 # Volt, your battery buddy
 
-A little bat who lives on your Linux desktop, holds up your battery status, and can stop your laptop from charging past 80%.
+Volt is a little bat who lives on your Linux desktop. He sits on your windows, naps when you're away, dresses up for the holidays, and holds up a sign with your battery status.
 
 [![Downloads](https://img.shields.io/github/downloads/Little-Jef/volt-battery-buddy/total)](https://github.com/Little-Jef/volt-battery-buddy/releases) [![Tests](https://github.com/Little-Jef/volt-battery-buddy/actions/workflows/tests.yml/badge.svg)](https://github.com/Little-Jef/volt-battery-buddy/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-![Volt in a Santa hat, as himself, and in a hacker outfit](docs/hero.png)
-
 ![Volt looking around, changing outfits, typing on his sign and hiding](docs/volt.gif)
+
+![Volt in a Santa hat, as himself, and in a hacker outfit](docs/hero.png)
 
 ## What he does
 
-- **Shows your battery** on his sign: charge, time left, health and charge limit.
-- **Limits charging** to 80% or 70%, on laptops that allow it, which helps the battery last more years.
 - **Lives on your windows.** He lands on the one you're using, rides along when you move it, and falls off if you yank it.
 - **Notices things:** the charger, Wi-Fi dropping, USB devices, a hot processor, notifications, bedtime.
 - **Plays.** Pet him, throw him, feed him fireflies, or let him chase your mouse.
 - **Has moods**, remembers how you treat him, and dresses up for the holidays.
+- **Shows your battery** on his sign: charge, time left, health and charge limit.
+- **Can limit charging** to 80% or 70% on some laptops, which helps the battery last more years.
 
 | Click him | Right-click him |
 |---|---|
@@ -25,7 +25,16 @@ Double-click for a trick. Choose **Minimize to corner** and he hides until you c
 
 ## Will it work on my laptop?
 
-**The desktop buddy** needs Linux with an X11 desktop, Python 3 and PyQt6. He was made on Kali with Xfce, and that's the only setup he's been properly tested on. On Wayland he may start, but he can't follow your windows.
+**The desktop buddy** needs Linux, Python 3 and PyQt6. This is where he's been tried so far:
+
+| Desktop | Status |
+|---|---|
+| Xfce on X11 | **Works.** He was made on it |
+| GNOME on Wayland | **Partly tested:** he worked in an automated test of GNOME's window manager, but hasn't been tried in everyday use |
+| Other X11 desktops (KDE Plasma, Cinnamon, MATE and more) | Should work, not tried yet |
+| Other Wayland desktops (KDE Plasma, Sway, Hyprland and more) | Should run, not tried yet |
+
+On Wayland he runs through XWayland, which most desktops include. There he can't see native Wayland windows, so he only sits on windows of apps that use X11. He often can't tell when you're away either, so he may not fall asleep by himself.
 
 **The charge limit** depends on the laptop:
 
@@ -41,9 +50,23 @@ To see if yours has the standard file:
 ls /sys/class/power_supply/BAT*/charge_control_end_threshold
 ```
 
-If you try it, please [open an issue](https://github.com/Little-Jef/volt-battery-buddy/issues) and say which laptop you have and whether charging really stopped.
+**Tried him on your laptop?** Please [fill in a short report](https://github.com/Little-Jef/volt-battery-buddy/issues/new?template=laptop-report.yml), whether it worked or not. That's how these tables grow.
 
 ## Install
+
+### Debian, Ubuntu, Mint and Kali
+
+This needs Debian 12, Ubuntu 24.04, Mint 22 or newer. (The package was tested on Debian 12 and 13 and Ubuntu 24.04.) Download `volt-battery-buddy_VERSION_all.deb` from the [Releases page](https://github.com/Little-Jef/volt-battery-buddy/releases/latest), open a terminal in that folder and run:
+
+```sh
+sudo apt install ./volt-battery-buddy_*_all.deb
+```
+
+That installs everything he needs. Open **Volt** from your applications menu, and he starts at login from then on. To update, do the same with the newer version.
+
+If you installed Volt with `install.sh` before, [remove that copy](#remove) first, then tick **Start at login** on his **Volt** page.
+
+### Other distributions
 
 1. Download `volt-VERSION.tar.gz` from the [Releases page](https://github.com/Little-Jef/volt-battery-buddy/releases/latest) and unpack it.
 2. Open a terminal in the unpacked folder and run:
@@ -52,7 +75,7 @@ If you try it, please [open an issue](https://github.com/Little-Jef/volt-battery
    sh install.sh
    ```
 
-   If something is missing, it tells you what to install. It only touches your home folder and doesn't need admin rights.
+   Missing Python/Qt or required X11 libraries stop the install and produce distro-specific package guidance. Without optional `gdbus`/UPower, battery history is unavailable; without `pkexec`, you can't change charge limits from Volt. Volt still installs and runs. The installer only touches your home folder and doesn't need admin rights.
 3. Open **Volt** from your applications menu. He starts at login from then on, unless you turn that off on his **Volt** page.
 
 To update, do the same with the newer version.
@@ -64,7 +87,8 @@ Click Volt and pick a limit. Your system asks for your password, because changin
 Many laptops forget the limit when they restart. This installs a small service that sets it again at startup and after sleep:
 
 ```sh
-sudo sh ~/.local/share/volt/install_service.sh 80
+sudo sh /usr/share/volt-battery-buddy/install_service.sh 80   # if you installed the .deb
+sudo sh ~/.local/share/volt/install_service.sh 80             # if you used install.sh
 ```
 
 Above the limit, some laptops run on battery while plugged in until they're back down to it. That's normal.
@@ -76,6 +100,14 @@ If charging ever goes past your limit, Volt tells you.
 This model also needs the `acpi_call` kernel module. On Debian, Ubuntu and Kali that's the `acpi-call-dkms` package, plus the headers for your kernel. The script checks for this exact model, uses only the firmware's battery charge setting, and unloads the module afterwards if it loaded it.
 
 ### Remove
+
+If you installed the `.deb`, this also removes the charge limit service:
+
+```sh
+sudo apt remove volt-battery-buddy
+```
+
+If you used `install.sh`:
 
 ```sh
 sudo sh ~/.local/share/volt/install_service.sh remove   # only if you installed the service
@@ -96,6 +128,8 @@ On the laptop he was made on: about 2% of one processor core standing around or 
 
 ## For developers
 
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) has ideas for every skill level.
+
 | File | What it does |
 |---|---|
 | `buddy.py` | What Volt decides to do |
@@ -108,8 +142,28 @@ On the laptop he was made on: about 2% of one processor core standing around or 
 ```sh
 python3 -m unittest discover tests   # run the tests
 python3 docs/make_pictures.py        # redraw the pictures above (needs Pillow)
-sh make_release.sh 2.0.0             # pack a release into dist/
+sh packaging/make_deb.sh             # build the .deb into dist/
+sh make_release.sh 2.1.0             # pack a whole release into dist/
 ```
+
+To collect read-only battery and desktop compatibility information:
+
+```sh
+python3 battery_limit.py diagnose
+```
+
+There's also a Python package with the app and diagnostics commands. Most distributions
+don't let `pip` install into the system, so use [pipx](https://pipx.pypa.io) from a checkout:
+
+```sh
+pipx install .
+volt-battery-buddy
+volt-battery-diagnose
+```
+
+This way he isn't added to your applications menu; `install.sh` does that. The package
+doesn't include system libraries such as libXss and libxcb-cursor, which come from your
+distribution.
 
 The tests never touch a real battery or firmware.
 

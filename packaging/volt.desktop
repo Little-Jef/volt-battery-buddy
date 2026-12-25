@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Volt
+Comment=Your battery buddy
+Exec=volt-battery-buddy
+TryExec=volt-battery-buddy
+Icon=volt
+Categories=Utility;
+Terminal=false

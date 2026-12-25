@@ -5,6 +5,8 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QWidget
 
+from desktop import FLOATING
+
 
 class Stick(QWidget):
     """A USB stick that drops in, bounces, and pops away when it's done."""
@@ -12,10 +14,7 @@ class Stick(QWidget):
     WIDTH, HEIGHT = 70, 200
 
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus
-                         | Qt.WindowType.WindowTransparentForInput)
+        super().__init__(None, FLOATING | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Volt's USB stick")
@@ -89,9 +88,7 @@ class Bug(QWidget):
     SIZE = 60
 
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, FLOATING)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Volt's bug")

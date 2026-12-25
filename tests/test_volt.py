@@ -98,6 +98,27 @@ class VoltTest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_installed_package_uses_its_console_launcher(self):
+        folder = Path(tempfile.mkdtemp())
+        with mock.patch.object(panel, "HERE", folder), \
+                mock.patch.object(panel.sysconfig, "get_path", return_value=str(folder / "bin")), \
+                mock.patch.object(sys, "argv", [str(folder / "bin/volt-battery-buddy")]):
+            launcher = folder / "bin/volt-battery-buddy"
+            launcher.parent.mkdir()
+            launcher.touch()
+            self.assertEqual(panel.launcher(), launcher)
+
+    def test_the_admin_helper_never_runs_a_virtual_environments_python(self):
+        with mock.patch.object(sys, "executable", "/home/someone/venv/bin/python3"):
+            self.assertNotIn("venv", panel.system_python())
+
+    def test_wayland_goes_through_xwayland(self):
+        for before, display, after in (("", ":0", "xcb"), ("wayland;xcb", ":0", "xcb"),
+                                       ("offscreen", ":0", "offscreen"), ("", "", "")):
+            with mock.patch.dict(os.environ, QT_QPA_PLATFORM=before, DISPLAY=display):
+                buddy.use_x11()
+                self.assertEqual(os.environ["QT_QPA_PLATFORM"], after)
+
     def run_for(self, seconds, fps=60, each=None):
         seen = []
         for i in range(int(seconds * fps)):

@@ -4,9 +4,21 @@ Talks to X11 directly, which is fast enough for Volt to ride a moving window.
 It only reads window positions and types, never their contents or your typing.
 """
 import ctypes as c
+import os
 from collections import namedtuple
 
+from PyQt6.QtCore import Qt
+
 Window = namedtuple("Window", "id kind x y width maximized fullscreen")
+
+
+# How Volt, his panel and his props float over everything without taking the keyboard.
+FLOATING = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+if os.environ.get("WAYLAND_DISPLAY"):
+    # Some Wayland desktops move his window (GNOME keeps it off the screen's edge, so he'd
+    # hover above the floor) or won't move it at all. This way they leave it where he puts it.
+    FLOATING |= Qt.WindowType.X11BypassWindowManagerHint
 
 
 class _Attributes(c.Structure):
@@ -51,7 +63,7 @@ class Desktop:
         _function(x11, "XSetErrorHandler", ptr, _ErrorHandler)(_ignore_errors)
         self.display = _function(x11, "XOpenDisplay", ptr, c.c_char_p)(None)
         if not self.display:
-            raise RuntimeError("Volt needs an X11 desktop.")
+            raise RuntimeError("Volt needs an X11 desktop, or XWayland on a Wayland one.")
         self.root = _function(x11, "XDefaultRootWindow", ulong, ptr)(self.display)
         self._atom = _function(x11, "XInternAtom", ulong, ptr, c.c_char_p, integer)
         self._free = _function(x11, "XFree", integer, ptr)
@@ -70,6 +82,11 @@ class Desktop:
                                 integer, integer, c.POINTER(_Rect), integer, integer, integer)
         self._power = _function(xext, "DPMSInfo", integer, ptr, c.POINTER(c.c_ushort),
                                 c.POINTER(c.c_ubyte))
+        # XWayland leaves these two out, and would log an error every time we asked.
+        self.has_idle, self.has_power = (
+            bool(_function(library, name, integer, ptr, c.POINTER(integer), c.POINTER(integer))(
+                self.display, c.byref(integer()), c.byref(integer())))
+            for library, name in ((xss, "XScreenSaverQueryExtension"), (xext, "DPMSQueryExtension")))
         self.atoms = {}
         self.known = set(self.numbers(self.root, "_NET_CLIENT_LIST"))
 
@@ -137,15 +154,15 @@ class Desktop:
         return None
 
     def idle_seconds(self):
-        """Seconds since the mouse or keyboard was last used."""
+        """Seconds since the mouse or keyboard was last used. Always 0 if there's no telling."""
         info = _Idle()
-        if not self._idle(self.display, self.root, c.byref(info)):
+        if not self.has_idle or not self._idle(self.display, self.root, c.byref(info)):
             return 0
         return info.idle / 1000
 
     def screen_off(self):
         level, enabled = c.c_ushort(), c.c_ubyte()
-        return bool(self._power(self.display, c.byref(level), c.byref(enabled))
+        return bool(self.has_power and self._power(self.display, c.byref(level), c.byref(enabled))
                     and enabled.value and level.value)
 
     def catch_clicks_in(self, window, rects):

@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
 import outfits
-from desktop import Desktop
+from desktop import FLOATING, Desktop
 from menu import Item, Menu
 from mind import Mind
 from panel import Panel
@@ -75,9 +75,7 @@ REACTIONS = {"usb": (5, 30), "gadget": (5, 30), "offline": (4, 30), "online": (4
 
 class Buddy(QWidget):
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, FLOATING)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Volt")
@@ -1663,7 +1661,15 @@ class Buddy(QWidget):
             self.launch()
 
 
+def use_x11():
+    """Wayland doesn't let programs place their own windows, so there he runs through XWayland."""
+    chosen = os.environ.get("QT_QPA_PLATFORM", "")
+    if os.environ.get("DISPLAY") and (not chosen or chosen.startswith("wayland")):
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+
+
 def main():
+    use_x11()
     app = QApplication(sys.argv)
     app.setApplicationName("battery-buddy")
     app.setQuitOnLastWindowClosed(False)
