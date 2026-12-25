@@ -12,6 +12,7 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, n
 
 - **Lives on your windows.** He lands on the one you're using, rides along when you move it, and falls off if you yank it.
 - **Notices things:** the charger, Wi-Fi dropping, USB devices, a hot processor, notifications, bedtime.
+- **Dances** in his headphones when your music player or browser is playing something.
 - **Plays.** Pet him, throw him, feed him fireflies, or let him chase your mouse.
 - **Has moods**, remembers how you treat him, and dresses up for the holidays.
 - **Shows your battery** on his sign: charge, time left, health and charge limit.
@@ -141,7 +142,7 @@ From a checkout, use `./volt` instead.
 
 ## Privacy
 
-Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, and where a notification popped up. His Computer page lists busy apps while it's open, and saves nothing.
+Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, where a notification popped up, and whether something is playing, but never what. His Computer page lists busy apps while it's open, and saves nothing.
 
 The `volt` command reaches him through a file in his folder that only your user account can open.
 

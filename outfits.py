@@ -90,6 +90,26 @@ def draw_hood(p, outfit, v):
     p.drawPath(hood.subtracted(face))
 
 
+def draw_headphones(p, outfit, v):
+    """For when there's music. Drawn before his hat, so that goes over the band."""
+    wide, high = (41, 36) if outfit in HOODED else (37.5, 33)
+    x = v["turn"] * 3
+    band = QPainterPath(QPointF(-wide, 0))
+    band.cubicTo(QPointF(-wide, -high * 1.32), QPointF(wide, -high * 1.32), QPointF(wide, 0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for color, width in ((BLACK, 6), ("#8be9fd", 3.2)):
+        p.setPen(pen(color, width))
+        p.drawPath(band)
+    for side in (-1, 1):
+        cup = QRectF(side * wide - 6 + x, -10, 12, 23)
+        p.setPen(pen(BLACK, 1.4))
+        p.setBrush(QColor("#ff79c6"))
+        p.drawRoundedRect(cup, 5.5, 5.5)
+        p.setPen(NO_PEN)
+        p.setBrush(QColor(255, 255, 255, 110))
+        p.drawRoundedRect(QRectF(cup.left() + 3, cup.top() + 4, 2.6, 9), 1.3, 1.3)
+
+
 def draw_headwear(p, outfit, v, clock, hacking):
     if outfit == "hacker":
         draw_glasses(p, v, clock, hacking)

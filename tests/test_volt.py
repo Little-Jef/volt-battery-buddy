@@ -67,7 +67,12 @@ class PretendSenses(QObject):
     gadget_removed = pyqtSignal(str)
     power_changed = pyqtSignal()
     locked = pyqtSignal(bool)
-    online, warmth = True, 50
+    music_changed = pyqtSignal(bool)
+    online, warmth, music = True, 50, False
+
+    def play(self, music):
+        self.music = music
+        self.music_changed.emit(music)
 
     def temperature(self):
         return self.warmth
@@ -543,9 +548,45 @@ class VoltTest(unittest.TestCase):
         self.assertFalse(self.volt.told("sing")[0])
         self.assertEqual(self.volt.told("status"), (True, "Volt: here, feeling content"))
 
+    def test_dances_to_music_with_breaks(self):
+        self.volt.next_walk = 1e9
+        self.run_for(8)
+        self.volt.senses.play(True)
+        self.assertTrue(self.volt.rig.headphones)
+        self.assertIn("Ooh, music!", self.signs_during(3))
+        dancing = []
+        self.run_for(120, each=lambda _t: dancing.append(self.volt.act == "dance"))
+        self.assertTrue(0.2 < sum(dancing) / len(dancing) < 0.75)
+        self.assertEqual(self.volt.state, "stand")
+        while self.volt.act != "dance":
+            self.run_for(0.1)
+        self.volt.senses.play(False)
+        self.run_for(1)
+        self.volt.senses.play(True)  # the next song
+        self.assertEqual((self.volt.rig.headphones, self.volt.queue), (True, {}))
+        self.volt.senses.play(False)
+        self.run_for(4)
+        self.assertFalse(self.volt.rig.headphones)
+        self.assertNotIn("dance", self.signs_during(60))
+
+    def test_does_not_dance_when_he_should_not(self):
+        self.volt.senses.play(True)
+        self.volt.settings["quiet"] = True
+        self.assertNotIn("dance", self.signs_during(60))
+        self.assertTrue(self.volt.rig.headphones)
+        self.volt.settings["quiet"] = False
+        self.battery.update(percent=15)
+        self.run_for(6)
+        self.assertNotIn("dance", self.signs_during(60))
+        self.battery.update(percent=60)
+        self.volt.panel.dance.setChecked(False)
+        self.assertFalse(self.volt.rig.headphones)
+        self.assertNotIn("dance", self.signs_during(60))
+
     def test_every_outfit_draws_in_every_mood(self):
         for outfit in (None, "santa", "hacker", "party", "witch"):
             self.volt.rig.wear(outfit)
+            self.volt.rig.listen(not self.volt.rig.headphones)
             for mood in MOODS:
                 self.volt.rig.mood(mood)
                 self.volt.rig.hacking = mood == "focused"

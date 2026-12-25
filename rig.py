@@ -137,6 +137,7 @@ class Rig:
         self.wings = {}       # wing pictures by pose, since the same poses come round again
         self.sign, self.sign_of = None, None
         self.outfit = None    # see outfits.py
+        self.headphones = False
         self.hacking = False
         self.scale = 1.0      # how big he's drawn, so saved pictures are sharp enough
 
@@ -160,6 +161,10 @@ class Rig:
     def wear(self, outfit):
         self.outfit = outfit
         self.pictures_of = self.sign_of = None
+
+    def listen(self, headphones):
+        self.headphones = headphones
+        self.pictures_of = None
 
     def resize(self, scale):
         self.scale = scale
@@ -206,6 +211,9 @@ class Rig:
         elif kind == "snow":
             x, y = x + r(-75, 75), y + r(-30, 10)
             vx, vy, life = r(-14, 14), r(26, 48), r(1.4, 2.2)
+        elif kind == "note":
+            x, vx, vy, life = x + r(-8, 8), r(-10, 10), r(-48, -32), r(1.1, 1.6)
+            color = color or random.choice((YELLOW, PINK, CYAN, GREEN))
         else:  # sweat
             vx, vy, life = r(-12, 12), r(20, 40), 0.7
         return {"kind": kind, "x": x, "y": y, "vx": vx, "vy": vy, "life": life, "age": 0.0,
@@ -557,6 +565,8 @@ class Rig:
         p.drawEllipse(QPointF(0, 6), 2.6, 1.8)
         self.paint_mouth(p, v)
         p.restore()
+        if self.headphones:
+            outfits.draw_headphones(p, self.outfit, v)
         outfits.draw_headwear(p, self.outfit, v, self.clock, self.hacking)
         p.restore()
 
@@ -792,6 +802,14 @@ class Rig:
                               at + QPointF(0, s))
                 p.setBrush(faded(PINK, min(fade * 2, 1)))
                 p.drawPath(heart)
+            elif q["kind"] == "note":
+                at += QPointF(math.sin(q["age"] * 5) * 4, 0)
+                color, s = faded(q["color"], min(fade * 2, 1)), size * 1.1
+                p.setBrush(color)
+                p.drawEllipse(at, 3.6 * s, 2.8 * s)
+                p.setPen(round_pen(color, 1.7 * s))
+                p.drawPolyline(QPolygonF([at + QPointF(3 * s, 0), at + QPointF(3 * s, -12 * s),
+                                          at + QPointF(7.5 * s, -8.5 * s)]))
             elif q["kind"] == "zzz":
                 font = p.font()
                 font.setBold(True)

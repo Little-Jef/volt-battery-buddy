@@ -50,12 +50,14 @@ SCALES = {"small": 0.8, "medium": 1.0, "large": 1.25}
 ENERGY = {"calm": (2.5, 3, math.inf), "normal": (1, 1, 600), "playful": (0.55, 0.5, 240)}
 NOTE_TIME, NOTE_PAGE = 8, 3.5   # seconds a message stays up, and each part of a long one
 TRICKS = ("flip", "whirl", "toss", "loop")
+BEAT = 1.9                 # dance moves a second. He can't hear the music, only that there is some
 PET_DISTANCE = 170         # how much stroking counts as petting
 
 # Things he does now and then while standing around, and how long they take.
 FIDGETS = {"look_left": 1.7, "look_right": 1.7, "ear_flick": 0.5, "stretch": 2.0,
-           "hop": 0.6, "read_sign": 1.8, "ruffle": 0.9, "hack": 4.6, "festive": 1.8, "huff": 2.2}
-# Which fidgets are likelier in each mood. The last three only happen when they make sense.
+           "hop": 0.6, "read_sign": 1.8, "ruffle": 0.9, "hack": 4.6, "festive": 1.8, "huff": 2.2,
+           "dance": 8.4}
+# Which fidgets are likelier in each mood. The last four only happen when they make sense.
 FAVOURITES = {"sleepy": ("stretch",) * 6, "cheerful": ("hop", "hop", "ruffle", "ruffle"),
               "grumpy": ("huff",) * 5, "content": ()}
 FESTIVE = {"santa": ("Ho ho ho!", "snow"), "party": ("Woohoo!", "spark"), "witch": ("Boo!", "spark")}
@@ -74,7 +76,7 @@ def distance_to(a, b):
 
 # How much he cares about each event (higher goes first), and for how many seconds.
 REACTIONS = {"usb": (5, 30), "gadget": (5, 30), "offline": (4, 30), "online": (4, 30), "belly": (3, 60),
-             "hot": (3, 10), "bedtime": (2, 600), "ping": (1, 4)}
+             "hot": (3, 10), "bedtime": (2, 600), "ping": (1, 4), "music": (1, 20)}
 
 
 class Buddy(QWidget):
@@ -133,6 +135,10 @@ class Buddy(QWidget):
         self.senses.gadget_removed.connect(self.gadget_removed)
         self.senses.power_changed.connect(self.power_changed)
         self.senses.locked.connect(self.set_locked)
+        self.senses.music_changed.connect(self.music_changed)
+        self.music_stopped = -99.0
+        if self.senses.music:
+            self.music_changed(True)
         self.locked = self.frozen = False
         self.cursor, self.cursor_moved = QPointF(), -99.0
         self.next_act, self.next_walk = 3.0, 8.0
@@ -476,6 +482,10 @@ class Buddy(QWidget):
         doing = {"sleep": "asleep", "hang": "asleep upside down", "tucked": "hiding in the corner",
                  "walk": "going for a walk", "fly": "flying", "chase": "chasing your mouse",
                  "hunt": "catching a bug", "dizzy": "dizzy"}.get(self.state, "here")
+        if self.act == "dance":
+            doing = "dancing"
+        elif self.rig.headphones and doing == "here":
+            doing = "listening to music"
         return True, f"Volt: {doing}, feeling {self.feeling}"
 
     def hold_up(self):
@@ -726,6 +736,8 @@ class Buddy(QWidget):
         value = self.settings[name]
         if name == "outfit":
             self.dress()
+        elif name == "dance":
+            self.wear_headphones()
         elif name == "quiet":
             self.say("Shhh..." if value else "Playtime!", 3)
         elif name == "energy":
@@ -924,6 +936,32 @@ class Buddy(QWidget):
         else:
             self.lost_at = self.clock  # short drops while switching networks don't count
 
+    def music_changed(self, playing):
+        if not playing:
+            self.music_stopped = self.clock
+        elif self.clock - self.music_stopped > 10:  # not between two songs
+            self.react("music")
+        self.wear_headphones()
+
+    def wear_headphones(self):
+        """On while there's music, and off once it has been quiet for a moment."""
+        music = self.senses.music or self.clock - self.music_stopped < 3
+        wanted = bool(music and self.settings.get("dance", True))
+        if wanted != self.rig.headphones:
+            self.rig.listen(wanted)
+            self.rig.kick(squash=-2, ear_l=-200, ear_r=200)
+        if self.act == "dance" and not self.can_dance():
+            self.act = None
+
+    def can_dance(self):
+        return (self.rig.headphones and not self.settings.get("quiet") and not self.hot
+                and (self.info["percent"] > 20 or self.info["plugged"]))
+
+    def react_music(self, _details):
+        if self.can_dance():
+            self.say("Ooh, music!", 3)
+            self.do("dance", FIDGETS["dance"])
+
     def feel_heat(self):
         if self.clock < self.next_warm:
             return
@@ -974,6 +1012,7 @@ class Buddy(QWidget):
     def watch(self):
         """Follow the window you're using, and notice when you go away."""
         self.check_time()
+        self.wear_headphones()
         popup = self.desktop.new_popup()
         if popup and self.clock - self.last_ping > 6:
             self.last_ping = self.clock
@@ -1185,7 +1224,7 @@ class Buddy(QWidget):
 
     def ideas(self):
         """What he might do next, given his mood and what he's wearing."""
-        ideas = [act for act in FIDGETS if act not in ("hack", "festive", "huff")]
+        ideas = [act for act in FIDGETS if act not in ("hack", "festive", "huff", "dance")]
         ideas += FAVOURITES[self.feeling]
         if self.night:
             ideas += ["stretch"] * 12
@@ -1193,6 +1232,8 @@ class Buddy(QWidget):
             ideas += ["hack"] * 5
         elif self.rig.outfit in FESTIVE:
             ideas += ["festive"] * 2
+        if self.can_dance():
+            ideas += ["dance"] * 30
         return ideas
 
     def bored(self):
@@ -1469,6 +1510,8 @@ class Buddy(QWidget):
             rig.burst("charge")
         rig.aim(**aim)
         rig.mood(mood)
+        if self.act == "dance" and self.state == "stand" and random.random() < dt * 1.5:
+            rig.burst("note", x=random.choice((-52, 52)), y=-88)
         if self.act == "munch":  # chewing
             t = (self.clock - self.act_start) / self.act_time
             if t < 0.7:
@@ -1587,6 +1630,18 @@ class Buddy(QWidget):
             aim.update(nod=4 + 2 * math.sin(self.clock * 16) * (t < 0.55), hop=5 * swell * (t > 0.62))
             rig.look = QPointF(0, -1)
             return "focused" if t < 0.62 else "happy"
+        if act == "dance":
+            seconds = self.clock - self.act_start
+            beat = math.pi * seconds * BEAT
+            ease = clamp(min(seconds, self.act_time - seconds) / 0.5, 0, 1)
+            side, up = math.sin(beat) * ease, abs(math.sin(beat)) * ease
+            if int(seconds * BEAT / 4) % 2:  # four beats of swaying, then four of hopping
+                aim.update(hop=13 * up, spread=0.5 * up, tilt=side * 6, turn=side * 0.6,
+                           ear_l=-18 * up, ear_r=18 * up)
+                return "happy"
+            aim.update(tilt=side * 12, lean=-side * 5, swing=side * 6, turn=side * 0.35,
+                       squash=-0.08 * (ease - up), ear_l=side * 12, ear_r=side * 12)
+            return "bliss"
         if act == "festive":
             aim.update(hop=12 * abs(math.sin(t * math.pi * 3)), tilt=7 * math.sin(t * math.tau * 1.5),
                        spread=0.6 * swell)

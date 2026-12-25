@@ -527,16 +527,19 @@ class Panel(QWidget):
         note.setWordWrap(True)
         box.addWidget(note)
         box.addSpacing(4)
-        self.quiet = QCheckBox("Quiet mode: no wandering or chasing",
+        self.quiet = QCheckBox("Quiet mode: no wandering, chasing or dancing",
                                checked=self.settings.get("quiet", False))
         self.quiet.toggled.connect(lambda on: self.set_option("quiet", on))
+        self.dance = QCheckBox("Dance when music is playing",
+                               checked=self.settings.get("dance", True))
+        self.dance.toggled.connect(lambda on: self.set_option("dance", on))
         self.stay = QCheckBox("Stay where I put you", checked=self.settings.get("stay", False))
         self.stay.toggled.connect(self.stay_changed)
         if "autostart" not in self.settings:  # on by default, until you untick it
             self.set_autostart(True)
         login = QCheckBox("Start at login", checked=AUTOSTART.exists())
         login.toggled.connect(self.set_autostart)
-        for tick in (self.quiet, self.stay, login):
+        for tick in (self.quiet, self.dance, self.stay, login):
             box.addWidget(tick)
         box.addStretch()
         row = QHBoxLayout()

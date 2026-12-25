@@ -1,4 +1,4 @@
-"""System events Volt can notice: Wi-Fi, USB drives and gadgets, the charger, the lock screen, and heat.
+"""System events Volt can notice: Wi-Fi, USB devices, the charger, the lock screen, music, and heat.
 
 The system announces all of these except heat, so nothing here has to keep checking.
 """
@@ -13,6 +13,8 @@ NETWORK = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
 DISKS = ("org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
          "org.freedesktop.DBus.ObjectManager")
 SCREENSAVERS = ("org.xfce.ScreenSaver", "org.cinnamon.ScreenSaver")
+BUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+PLAYER, PLAYER_PATH = "org.mpris.MediaPlayer2", "/org/mpris/MediaPlayer2"  # music players and browsers
 CONNECTED = 60  # NetworkManager: 60 and 70 mean there's a working network
 
 
@@ -63,6 +65,7 @@ class Senses(QObject):
     gadget_removed = pyqtSignal(str)
     power_changed = pyqtSignal()
     locked = pyqtSignal(bool)
+    music_changed = pyqtSignal(bool)
 
     def __init__(self, bus=None):
         super().__init__()
@@ -78,6 +81,14 @@ class Senses(QObject):
         self.session = QDBusConnection.sessionBus()
         for screensaver in SCREENSAVERS:
             self.session.connect("", "", screensaver, "ActiveChanged", self.lock_message)
+        self.playing = set()  # the players making music right now, by their address on the bus
+        self.session.connect("", PLAYER_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                             self.player_message)
+        self.session.connect(*BUS, "NameOwnerChanged", self.name_message)
+        names = QDBusInterface(*BUS, self.session).call("ListNames").arguments()
+        for name in names[0] if names and isinstance(names[0], list) else ():
+            if name.startswith(PLAYER + "."):
+                self.meet_player(name)
         self.bus.connect(*DISKS, "InterfacesAdded", self.disk_added_message)
         self.bus.connect(*DISKS, "InterfacesRemoved", self.disk_removed_message)
 
@@ -121,9 +132,26 @@ class Senses(QObject):
             self.gadgets[path] = found
             self.gadget_added.emit(found)
 
-    def get(self, service, path, interface, name):
-        """One property from a system service, or None."""
-        properties = QDBusInterface(service, path, "org.freedesktop.DBus.Properties", self.bus)
+    @property
+    def music(self):
+        return bool(self.playing)
+
+    def meet_player(self, name):
+        """Find out whether a player that was already there, or just opened, is playing."""
+        owner = QDBusInterface(*BUS, self.session).call("GetNameOwner", name).arguments()
+        status = self.get(name, PLAYER_PATH, PLAYER + ".Player", "PlaybackStatus", self.session)
+        if owner and status is not None:
+            self.set_playing(owner[0], status == "Playing")
+
+    def set_playing(self, player, playing):
+        before = self.music
+        (self.playing.add if playing else self.playing.discard)(player)
+        if self.music != before:
+            self.music_changed.emit(self.music)
+
+    def get(self, service, path, interface, name, bus=None):
+        """One property from a service, or None."""
+        properties = QDBusInterface(service, path, "org.freedesktop.DBus.Properties", bus or self.bus)
         properties.setTimeout(1000)
         reply = properties.call("Get", interface, name)
         if reply.type() != QDBusMessage.MessageType.ReplyMessage or not reply.arguments():
@@ -144,6 +172,21 @@ class Senses(QObject):
     @pyqtSlot(QDBusMessage)
     def lock_message(self, message):
         self.locked.emit(bool(message.arguments()[0]))
+
+    @pyqtSlot(QDBusMessage)
+    def player_message(self, message):
+        """Players also announce what's playing. Only whether they're playing is ever looked at."""
+        changed = message.arguments()[1]
+        if "PlaybackStatus" in changed:
+            self.set_playing(message.service(), changed["PlaybackStatus"] == "Playing")
+
+    @pyqtSlot(QDBusMessage)
+    def name_message(self, message):
+        name, _old, new = message.arguments()
+        if not new:
+            self.set_playing(name, False)
+        elif name.startswith(PLAYER + "."):  # give it a moment to get ready
+            QTimer.singleShot(900, lambda: self.meet_player(name))
 
     @pyqtSlot(QDBusMessage)
     def disk_added_message(self, message):
