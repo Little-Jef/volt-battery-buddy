@@ -8,6 +8,7 @@ This file decides what Volt does. rig.py is how he looks and moves, desktop.py
 is what he can sense about your windows, and panel.py is the pop-up.
 """
 import math
+import os
 import random
 import signal
 import sys
@@ -677,6 +678,15 @@ class Buddy(QWidget):
         self.panel.refresh_chart()
         self.panel.pop_open()
 
+    def called(self):
+        """The icon was opened while he's already here."""
+        self.say("I'm right here!")
+        self.last_push = self.clock
+        self.rig.burst("spark", 18)
+        if self.state in ("stand", "sleep"):
+            self.go("stand")
+            self.do("wake", 1.2)
+
     # --- settings from the panel ----------------------------------------
     def limit_changed(self, mode):
         self.say("Auto limit" if mode == "auto" else f"Limit: {mode}%")
@@ -699,10 +709,14 @@ def main():
     lock = QLockFile(str(battery.DATA / "buddy.lock"))
     if not lock.tryLock(100):
         print("Volt is already running.")
+        found, pid, _host, _name = lock.getLockInfo()
+        if found:
+            os.kill(pid, signal.SIGUSR1)  # ask him to show himself
         return
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     buddy = Buddy()
+    signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
     buddy.show()
     sys.exit(app.exec())
 
