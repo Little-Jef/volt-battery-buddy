@@ -58,6 +58,8 @@ class PretendSenses(QObject):
     drive_added = pyqtSignal(str)
     drive_named = pyqtSignal(str)
     drive_removed = pyqtSignal()
+    gadget_added = pyqtSignal(str)
+    gadget_removed = pyqtSignal(str)
     power_changed = pyqtSignal()
     locked = pyqtSignal(bool)
     online, warmth = True, 50
@@ -236,6 +238,37 @@ class VoltTest(unittest.TestCase):
         self.run_for(1)
         self.volt.senses.online_changed.emit(True)
         self.assertFalse({"No signal", "Online!"} & self.signs_during(8))
+
+    def test_notices_a_mouse_or_keyboard(self):
+        self.run_for(2)
+        self.volt.senses.gadget_added.emit("Mouse + keys")
+        seen = []
+        self.run_for(6, each=lambda _t: seen.append((self.volt.act, self.volt.message)))
+        self.assertTrue(any(act == "inspect" and message == ("New USB!", "Mouse + keys", "usb")
+                            for act, message in seen))
+        self.volt.senses.gadget_removed.emit("Mouse + keys")
+        self.assertEqual(self.volt.message, ("Bye bye!", "Mouse + keys", "usb"))
+
+    def test_tells_gadgets_from_drives(self):
+        import senses
+        def device(*parts, device_class="00", removable="removable"):
+            folder = Path(tempfile.mkdtemp())
+            (folder / "bDeviceClass").write_text(device_class)
+            (folder / "removable").write_text(removable)
+            for i, (kind, protocol) in enumerate(parts):
+                part = folder / f"3-4:1.{i}"
+                part.mkdir()
+                (part / "bInterfaceClass").write_text(kind + "\n")
+                (part / "bInterfaceProtocol").write_text(protocol + "\n")
+            return senses.describe_gadget(folder)
+        self.assertEqual(device(("03", "01"), ("03", "02")), "Mouse + keys")
+        self.assertEqual(device(("03", "02")), "Mouse")
+        self.assertEqual(device(("01", "00"), ("03", "00")), "Headset")
+        self.assertEqual(device(("ff", "00")), "Some gadget")
+        self.assertIsNone(device(("08", "50")))
+        self.assertIsNone(device(("09", "00"), device_class="09"))
+        self.assertIsNone(device(("0e", "00"), removable="fixed"))  # the built-in webcam
+        self.assertIsNone(device())
 
     def test_flies_over_to_a_usb_stick(self):
         self.run_for(3)

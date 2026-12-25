@@ -1,10 +1,11 @@
-"""System events Volt can notice: Wi-Fi, USB drives, the charger, the lock screen, and heat.
+"""System events Volt can notice: Wi-Fi, USB drives and gadgets, the charger, the lock screen, and heat.
 
 The system announces all of these except heat, so nothing here has to keep checking.
 """
+import socket
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QObject, QSocketNotifier, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
 
 NETWORK = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
@@ -12,6 +13,36 @@ NETWORK = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
 DISKS = ("org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
          "org.freedesktop.DBus.ObjectManager")
 CONNECTED = 60  # NetworkManager: 60 and 70 mean there's a working network
+
+
+DEVICES = Path("/sys")
+STORAGE, HUB = "08", "09"
+# Short enough to fit on his sign
+GADGETS = {"01": "Headset", "02": "Network", "06": "Phone", "07": "Printer", "0e": "Camera",
+           "e0": "Wireless"}
+
+
+def read_text(path):
+    try:
+        return path.read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def describe_gadget(folder):
+    """What a USB device is, or None for drives, hubs and built-in parts."""
+    parts = [(read_text(p / "bInterfaceClass"), read_text(p / "bInterfaceProtocol"))
+             for p in sorted(folder.glob("*:*"))]
+    classes = {kind for kind, _protocol in parts}
+    if not parts or STORAGE in classes or read_text(folder / "bDeviceClass") == HUB \
+            or read_text(folder / "removable") == "fixed":
+        return None
+    keyboard, mouse = ("03", "01") in parts, ("03", "02") in parts
+    if keyboard and mouse:
+        return "Mouse + keys"
+    if keyboard or mouse:
+        return "Keyboard" if keyboard else "Mouse"
+    return next((GADGETS[c] for c in sorted(classes) if c in GADGETS), "Some gadget")
 
 
 def find_thermometer():
@@ -29,6 +60,8 @@ class Senses(QObject):
     drive_added = pyqtSignal(str)
     drive_named = pyqtSignal(str)
     drive_removed = pyqtSignal()
+    gadget_added = pyqtSignal(str)
+    gadget_removed = pyqtSignal(str)
     power_changed = pyqtSignal()
     locked = pyqtSignal(bool)
 
@@ -47,6 +80,46 @@ class Senses(QObject):
         self.session.connect("", "", "org.xfce.ScreenSaver", "ActiveChanged", self.lock_message)
         self.bus.connect(*DISKS, "InterfacesAdded", self.disk_added_message)
         self.bus.connect(*DISKS, "InterfacesRemoved", self.disk_removed_message)
+
+        self.gadgets = {}  # {device path: kind}, starting with what's already plugged in
+        for folder in (DEVICES / "bus/usb/devices").glob("*-*"):
+            found = describe_gadget(folder) if ":" not in folder.name else None
+            if found:
+                self.gadgets["/" + str(folder.resolve().relative_to(DEVICES))] = found
+        try:  # the kernel announces every device here, and any program may listen
+            self.kernel = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 15)
+            self.kernel.bind((0, 1))
+        except OSError:
+            return
+        self.listener = QSocketNotifier(self.kernel.fileno(), QSocketNotifier.Type.Read, self)
+        self.listener.activated.connect(self.hear_kernel)
+
+    def hear_kernel(self, *_):
+        while True:
+            try:
+                message = self.kernel.recv(65536)
+            except BlockingIOError:
+                return
+            except OSError:  # too many at once; the next ones still arrive
+                continue
+            self.device_message(message)
+
+    def device_message(self, message):
+        fields = dict(part.split("=", 1) for part in message.decode(errors="replace").split("\0")
+                      if "=" in part)
+        if fields.get("DEVTYPE") != "usb_device":
+            return
+        path = fields.get("DEVPATH", "")
+        if fields.get("ACTION") == "add":  # give it a moment to say what it is
+            QTimer.singleShot(900, lambda: self.meet_gadget(path))
+        elif fields.get("ACTION") == "remove" and path in self.gadgets:
+            self.gadget_removed.emit(self.gadgets.pop(path))
+
+    def meet_gadget(self, path):
+        found = describe_gadget(DEVICES / path.lstrip("/"))
+        if found and path not in self.gadgets:
+            self.gadgets[path] = found
+            self.gadget_added.emit(found)
 
     def get(self, service, path, interface, name):
         """One property from a system service, or None."""

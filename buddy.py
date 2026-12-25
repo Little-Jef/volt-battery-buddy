@@ -65,7 +65,7 @@ QMenu::separator { height: 1px; background: #44475a; margin: 5px 8px; }
 """
 
 # How much he cares about each event (higher goes first), and for how many seconds.
-REACTIONS = {"usb": (5, 30), "offline": (4, 30), "online": (4, 30), "belly": (3, 60),
+REACTIONS = {"usb": (5, 30), "gadget": (5, 30), "offline": (4, 30), "online": (4, 30), "belly": (3, 60),
              "hot": (3, 10), "bedtime": (2, 600), "ping": (1, 4)}
 
 
@@ -111,6 +111,8 @@ class Buddy(QWidget):
         self.senses.drive_added.connect(lambda name: self.react("usb", name))
         self.senses.drive_named.connect(self.drive_named)
         self.senses.drive_removed.connect(self.drive_removed)
+        self.senses.gadget_added.connect(lambda kind: self.react("gadget", kind))
+        self.senses.gadget_removed.connect(self.gadget_removed)
         self.senses.power_changed.connect(self.power_changed)
         self.senses.locked.connect(self.set_locked)
         self.locked = self.frozen = False
@@ -531,7 +533,15 @@ class Buddy(QWidget):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(spot)
 
-    def react_usb(self, name):
+    def react_gadget(self, kind):
+        self.react_usb("New USB!", kind)
+
+    def gadget_removed(self, kind):
+        self.queue.pop("gadget", None)
+        self.stick.leave()
+        self.say("Bye bye!", 3, kind, "usb")
+
+    def react_usb(self, name, note="Found a drive"):
         """A stick drops in nearby. He spots it, flies over, and has a good look."""
         self.drive_name = name
         room_right, room_left = self.perch.right - self.feet.x(), self.feet.x() - self.perch.left
@@ -543,7 +553,7 @@ class Buddy(QWidget):
         self.stick.drop(QPointF(x, self.feet.y()))
 
         def inspect():
-            self.say(self.drive_name, 6, "Found a drive", "usb")
+            self.say(self.drive_name, 6, note, "usb")
             self.do("inspect", 4.2, self.finish_inspecting)
 
         if far:
