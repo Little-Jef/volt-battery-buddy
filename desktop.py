@@ -66,6 +66,7 @@ class Desktop:
         self._shape = _function(xext, "XShapeCombineRectangles", None, ptr, ulong, integer,
                                 integer, integer, c.POINTER(_Rect), integer, integer, integer)
         self.atoms = {}
+        self.known = set(self.numbers(self.root, "_NET_CLIENT_LIST"))
 
     def atom(self, name):
         if name not in self.atoms:
@@ -76,7 +77,7 @@ class Desktop:
         """A window property as a list of numbers, or [] if it has none."""
         kind, size = c.c_ulong(), c.c_int()
         count, more, data = c.c_ulong(), c.c_ulong(), c.c_void_p()
-        failed = self._property(self.display, window, self.atom(name), 0, 64, 0, 0, c.byref(kind),
+        failed = self._property(self.display, window, self.atom(name), 0, 512, 0, 0, c.byref(kind),
                                 c.byref(size), c.byref(count), c.byref(more), c.byref(data))
         if failed or not data.value:
             return []
@@ -117,6 +118,18 @@ class Desktop:
         return Window(window, kind, left, top, width,
                       self.atom("_NET_WM_STATE_MAXIMIZED_VERT") in state,
                       self.atom("_NET_WM_STATE_FULLSCREEN") in state)
+
+    def new_popup(self):
+        """Where a notification just appeared, or None. Only its position is ever looked at."""
+        windows = set(self.numbers(self.root, "_NET_CLIENT_LIST"))
+        fresh, self.known = windows - self.known, windows
+        for window in fresh:
+            if self.atom("_NET_WM_WINDOW_TYPE_NOTIFICATION") in self.numbers(
+                    window, "_NET_WM_WINDOW_TYPE"):
+                place = self.window(window)
+                if place:
+                    return place.x + place.width / 2, place.y + 30
+        return None
 
     def idle_seconds(self):
         """Seconds since the mouse or keyboard was last used."""

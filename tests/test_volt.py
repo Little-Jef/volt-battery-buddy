@@ -12,7 +12,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import QPointF  # noqa: E402
+from PyQt6.QtCore import QObject, QPointF, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import QImage, QPainter  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
@@ -29,7 +29,7 @@ BATTERY = {"percent": 60, "status": "Discharging", "plugged": False, "health": 8
 
 class PretendDesktop:
     def __init__(self):
-        self.front, self.idle = None, 0
+        self.front, self.idle, self.popup = None, 0, None
 
     def active(self):
         return self.front
@@ -43,6 +43,21 @@ class PretendDesktop:
     def catch_clicks_in(self, *_):
         pass
 
+    def new_popup(self):
+        popup, self.popup = self.popup, None
+        return popup
+
+
+class PretendSenses(QObject):
+    online_changed = pyqtSignal(bool)
+    drive_added = pyqtSignal(str)
+    drive_named = pyqtSignal(str)
+    drive_removed = pyqtSignal()
+    online, warmth = True, 50
+
+    def temperature(self):
+        return self.warmth
+
 
 class VoltTest(unittest.TestCase):
     def setUp(self):
@@ -53,7 +68,9 @@ class VoltTest(unittest.TestCase):
         panel.AUTOSTART = folder / "autostart.desktop"
         self.battery = dict(BATTERY)
         battery.read = lambda: dict(self.battery)
-        buddy.Desktop = PretendDesktop
+        buddy.Desktop, buddy.Senses = PretendDesktop, PretendSenses
+        buddy.Buddy.hour = staticmethod(lambda: self.hour)
+        self.hour = 14
         self.volt = buddy.Buddy()
         self.volt.timer.stop()
         self.volt.show()
@@ -183,6 +200,112 @@ class VoltTest(unittest.TestCase):
         self.window()
         self.run_for(20)
         self.assertEqual(self.volt.feet, spot)
+
+    def signs_during(self, seconds, each=None):
+        seen = set()
+
+        def look(t):
+            seen.add(self.volt.sign_text()[0])
+            seen.add(self.volt.act)
+            if each:
+                each(t)
+        self.run_for(seconds, each=look)
+        return seen
+
+    def test_wifi_drop_and_return(self):
+        self.run_for(3)
+        self.volt.senses.online_changed.emit(False)
+        seen = self.signs_during(8)
+        self.assertTrue({"No signal", "search"} <= seen)
+        self.volt.senses.online_changed.emit(True)
+        self.assertIn("Online!", self.signs_during(5))
+        self.assertFalse(self.volt.offline)
+
+    def test_brief_wifi_blip_is_ignored(self):
+        self.run_for(3)
+        self.volt.senses.online_changed.emit(False)
+        self.run_for(1)
+        self.volt.senses.online_changed.emit(True)
+        self.assertFalse({"No signal", "Online!"} & self.signs_during(8))
+
+    def test_flies_over_to_a_usb_stick(self):
+        self.run_for(3)
+        start = self.volt.feet.x()
+        self.volt.senses.drive_added.emit("SanDisk Ultra")
+        self.volt.senses.drive_named.emit("PHOTOS")
+        seen = self.signs_during(9)
+        self.assertTrue({"spot", "inspect", "PHOTOS"} <= seen)
+        self.assertGreater(abs(self.volt.feet.x() - start), 100)
+        self.assertFalse(self.volt.stick.isVisible())
+
+    def test_removing_the_stick_mid_look(self):
+        self.run_for(3)
+        self.volt.senses.drive_added.emit("SanDisk")
+        self.run_for(2)
+        self.volt.senses.drive_removed.emit()
+        self.assertIn("Bye bye!", self.signs_during(1))
+        self.run_for(8)
+        self.assertIn(self.volt.state, ("stand", "walk"))
+
+    def test_heat(self):
+        self.run_for(2)
+        self.volt.senses.warmth = 96
+        self.run_for(4)
+        self.assertFalse(self.volt.hot)  # a short spike is normal
+        self.assertIn("fan", self.signs_during(40))
+        self.volt.senses.warmth = 50
+        self.run_for(40)
+        self.assertFalse(self.volt.hot)
+
+    def test_notification_gets_a_look_but_only_a_twitch_when_asleep(self):
+        self.run_for(3)
+        self.volt.desktop.popup = (700, 60)
+        self.assertIn("ping", self.signs_during(3))
+        self.volt.next_walk = 1e9
+        self.volt.desktop.idle = 999
+        self.run_for(12)
+        self.assertEqual(self.volt.state, "sleep")
+        self.volt.desktop.popup = (700, 60)
+        self.run_for(2)
+        self.assertEqual(self.volt.state, "sleep")
+
+    def test_belly_pat_when_the_limit_is_reached(self):
+        self.battery.update(plugged=True, status="Charging", percent=79)
+        self.run_for(5)
+        self.battery.update(status="Not charging", percent=80)
+        self.assertTrue({"So full!", "belly"} <= self.signs_during(6))
+
+    def test_most_important_event_goes_first(self):
+        self.run_for(3)
+        self.volt.react("ping", QPointF(1, 1))
+        self.volt.react("usb", "Stick")
+        self.volt.react("belly")
+        self.run_for(0.1)
+        self.assertEqual(self.volt.act, "spot")
+        self.assertIn("belly", self.signs_during(16))
+
+    def test_hangs_from_the_ceiling_at_night_and_wakes(self):
+        self.hour = 23
+        self.assertIn("Bedtime", self.signs_during(6))
+        self.volt.next_walk = 1e9
+        self.volt.desktop.idle = 70
+        self.run_for(8)
+        self.assertEqual(self.volt.state, "hang")
+        self.assertAlmostEqual(self.volt.rig.value["spin"], 180, delta=3)
+        self.assertEqual(self.volt.feet.y(), self.area.top() + 120)
+        self.volt.desktop.idle = 0
+        self.run_for(5)
+        self.assertEqual(self.volt.feet.y(), self.area.bottom() + 1)
+        self.assertLess(abs(self.volt.rig.value["spin"]), 5)
+
+    def test_usb_wakes_him_from_hanging(self):
+        self.hour = 2
+        self.volt.next_walk = 1e9
+        self.run_for(6)
+        self.volt.desktop.idle = 70
+        self.run_for(8)
+        self.volt.senses.drive_added.emit("Stick")
+        self.assertIn("inspect", self.signs_during(12))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,9 @@ SPRINGS = {
     "power": (0, 120, 20),   # how hard the wings flap
     "tuck": (0, 160, 18),    # feet pulled up in flight
     "glow": (0, 40, 12),
+    "pat": (0, 120, 17),     # one hand: 0 on the sign, 1 on his belly
+    "fan": (0, 120, 17),     # one wing raised to fan his face
+    "hang": (0, 90, 16),     # upside down: keeps the sign readable
     "plug": (0, 90, 12),     # charging cable: 0 away, 1 plugged in
     "open": (1, 300, 28), "pupil": (1, 200, 20), "brow": (0, 200, 20), "brow_y": (0, 200, 20),
     "curve": (0.6, 200, 20), "gape": (0, 240, 22), "blush": (0.2, 60, 15), "joy": (0, 220, 26),
@@ -50,6 +53,7 @@ MOODS = {
     "focused":   (0.85, 1.00, 12, 1, 0.3, 0.0, 0.20, 0),
     "yawn":      (0.12, 1.00, -6, -4, 0.0, 1.2, 0.20, 0),
     "asleep":    (0.00, 1.00, 0, 1, 0.4, 0.0, 0.35, 0),
+    "drowsy":    (0.50, 1.00, -5, 0, 0.2, 0.0, 0.25, 0),
     "dizzy":     (1.15, 1.00, -10, -2, -0.4, 0.4, 0.10, 0),
 }
 FACE = ("open", "pupil", "brow", "brow_y", "curve", "gape", "blush", "joy")
@@ -98,8 +102,7 @@ class Rig:
         self.blink_at, self.blink = 2.0, 0.0
         self.dizzy = self.asleep = False
         self.shake = 0.0
-        self.hot = False
-        self.page = self.next_page = ("", "", 0)  # big text, small text, battery percent
+        self.page = self.next_page = ("", "", 0, "")  # big text, small text, battery percent, icon
         self.flip = 1.0
         self.moving = False
         self.pictures = None  # body and sign, kept while he's standing still
@@ -122,14 +125,14 @@ class Rig:
         self.kick(swing=-dvx * 0.55, ear_l=-dvx * 0.5 - dvy * 0.25, ear_r=-dvx * 0.5 + dvy * 0.25,
                   tilt=-dvx * 0.12, squash=dvy * 0.0012)
 
-    def show(self, big, small, percent):
+    def show(self, big, small, percent, icon=""):
         """Change the sign. New words flip into view; the bar just updates."""
         if (big, small) != self.next_page[:2]:
             if self.flip >= 1:
                 self.flip = 0.0
-            self.next_page = (big, small, percent)
+            self.next_page = (big, small, percent, icon)
         else:
-            self.next_page = (big, small, percent)
+            self.next_page = (big, small, percent, icon)
             if self.flip >= 0.5:
                 self.page = self.next_page
 
@@ -204,6 +207,8 @@ class Rig:
             return True
         if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
             return True
+        if self.value["pat"] > 0.02 or self.value["fan"] > 0.02:
+            return True
         return self.moving
 
     # --- drawing --------------------------------------------------------
@@ -221,7 +226,7 @@ class Rig:
 
     def paint_still(self, p, v, breath):
         """Standing still, he only breathes, so stretch a saved picture instead of redrawing."""
-        looks = (self.page, self.asleep, self.hot, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
+        looks = (self.page, self.asleep, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
                  *(round(x, 1 if still > 1 else 2) for x, still in zip(v.values(), STILL)))
         if looks != self.pictures_of:
             self.pictures_of, self.pictures = looks, []
@@ -237,7 +242,10 @@ class Rig:
         stretch = breath * (0.022 if self.asleep else 0.010)
         p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        toes = 2 * MIDDLE * clamp(v["hang"], 0, 1)  # stretch away from whatever he's holding on to
+        p.translate(0, toes)
         p.scale(1 - stretch * 0.62, 1 + stretch)
+        p.translate(0, -toes)
         p.drawPixmap(-ANCHOR, self.pictures[0])
         p.restore()
         p.drawPixmap(-ANCHOR, self.pictures[1])
@@ -263,9 +271,13 @@ class Rig:
         sway = math.radians(v["swing"])
         hands = [QPointF(s * 46 + math.sin(sway) * 8, -121 + s * math.sin(sway) * 40 - breath * 0.8)
                  for s in (-1, 1)]
+        if v["pat"] > 0.02:  # lets go with one hand to pat his belly
+            tap = abs(math.sin(self.clock * 7)) * 5
+            hands[1] += (QPointF(13 + tap, -26) - hands[1]) * clamp(v["pat"], 0, 1)
         for side, hand in zip((-1, 1), hands if part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
-            arm.quadTo(QPointF(side * 50, -66), hand)
+            bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
+            arm.quadTo(bend, hand)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(round_pen(DEEP, 10))
             p.drawPath(arm)
@@ -318,11 +330,15 @@ class Rig:
 
     def paint_wing(self, p, v, side):
         spread = clamp(v["spread"], -0.1, 1.15)
+        fan = clamp(v["fan"], 0, 1) if side > 0 else 0
+        spread += (0.9 - spread) * fan
         beat = math.sin(math.tau * self.flap) * v["power"]
         late = math.sin(math.tau * (self.flap - 0.13)) * v["power"]  # tips trail the shoulder
         rest = math.sin(self.clock * 2.2 + 0.6) * 2
         upper = 58 - 22 * spread + beat * 42 + rest
         hand = -72 + 82 * spread + late * 58 + rest
+        upper += (24 - upper) * fan
+        hand += (84 + 24 * math.sin(self.clock * 15) - hand) * fan
         p.save()
         p.scale(side, 1)
         shoulder = QPointF(18, -46)
@@ -514,13 +530,28 @@ class Rig:
         p.translate(math.sin(math.radians(v["swing"])) * 8, -121 - breath * 0.8)
         p.rotate(v["swing"])
         p.translate(0, -28)
+        p.rotate(180 * v["hang"])
         p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
         p.setPen(QPen(QColor("#6272a4"), 2))
         p.setBrush(QColor("#282a36"))
         p.drawRoundedRect(QRectF(-62, -28, 124, 56), 9, 9)
-        big, small, percent = self.page
+        big, small, percent, icon = self.page
         font = p.font()
         font.setBold(True)
+        if icon:
+            self.paint_icon(p, icon)
+            p.setPen(WHITE)
+            font.setPixelSize(15)
+            p.setFont(font)
+            width = 82
+            p.drawText(QRectF(-24, -26, width, 30), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(big, Qt.TextElideMode.ElideRight, width))
+            font.setPixelSize(12)
+            font.setBold(False)
+            p.setFont(font)
+            p.drawText(QRectF(-24, 2, width, 18), Qt.AlignmentFlag.AlignVCenter, small)
+            p.restore()
+            return
         p.setPen(WHITE)
         if not small:
             font.setPixelSize(16)
@@ -544,6 +575,46 @@ class Rig:
             x = -50 + (self.clock * 45) % max(percent, 6)
             p.setBrush(faded(WHITE, 0.75 * v["glow"]))
             p.drawEllipse(QPointF(x, 20.5), 3, 2)
+        p.restore()
+
+    @staticmethod
+    def paint_icon(p, icon):
+        """A small picture on the left of the sign."""
+        p.save()
+        p.translate(-42, 0)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if icon in ("wifi", "no-wifi"):
+            color = GREEN if icon == "wifi" else QColor("#8a90ad")
+            p.setPen(round_pen(color, 2.8))
+            for r in (6, 11, 16):
+                p.drawArc(QRectF(-r, 8 - r, 2 * r, 2 * r), 48 * 16, 84 * 16)
+            p.setPen(NO_PEN)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(0, 8), 2.4, 2.4)
+            if icon == "no-wifi":
+                p.setPen(round_pen(RED, 3))
+                p.drawLine(QPointF(-11, -9), QPointF(11, 11))
+        elif icon == "hot":
+            p.setPen(round_pen(WHITE, 2))
+            p.drawRoundedRect(QRectF(-4, -15, 8, 22), 4, 4)
+            p.setPen(NO_PEN)
+            p.setBrush(RED)
+            p.drawEllipse(QPointF(0, 9), 6.5, 6.5)
+            p.drawRect(QRectF(-1.8, -7, 3.6, 14))
+        elif icon == "usb":
+            p.setPen(NO_PEN)
+            p.setBrush(QColor("#d5d8e6"))
+            p.drawRect(QRectF(-5, -15, 10, 10))
+            p.setBrush(CYAN)
+            p.drawRoundedRect(QRectF(-8, -6, 16, 21), 3, 3)
+        elif icon == "moon":
+            moon = QPainterPath()
+            moon.addEllipse(QPointF(0, 0), 11, 11)
+            bite = QPainterPath()
+            bite.addEllipse(QPointF(6, -4), 9.5, 9.5)
+            p.setPen(NO_PEN)
+            p.setBrush(YELLOW)
+            p.drawPath(moon.subtracted(bite))
         p.restore()
 
     def paint_particles(self, p, behind):
