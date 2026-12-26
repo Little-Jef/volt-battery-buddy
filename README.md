@@ -4,7 +4,7 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, n
 
 [![Downloads](https://img.shields.io/github/downloads/Little-Jef/volt-battery-buddy/total)](https://github.com/Little-Jef/volt-battery-buddy/releases) [![Tests](https://github.com/Little-Jef/volt-battery-buddy/actions/workflows/tests.yml/badge.svg)](https://github.com/Little-Jef/volt-battery-buddy/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-![Volt looking around, changing outfits, typing on his sign and hiding](docs/volt.gif)
+![Volt on an Xfce desktop: riding a window, hacking, dancing, dressing up for the holidays and showing the battery panel](docs/demo.gif)
 
 ![Volt in a Santa hat, as himself, and in a hacker outfit](docs/hero.png)
 
@@ -202,6 +202,10 @@ doesn't include system libraries such as libXss and libxcb-cursor, which come fr
 distribution.
 
 The tests never touch a real battery or firmware.
+
+## Made with AI help
+
+Volt was built with help from Claude, an AI coding assistant. Commits it helped with are credited in the history.
 
 ## License
 
