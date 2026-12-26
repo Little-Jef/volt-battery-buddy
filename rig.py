@@ -139,6 +139,21 @@ class Rig:
         self.headphones = False
         self.hacking = False
         self.scale = 1.0      # how big he's drawn, so saved pictures are sharp enough
+        self.show_cable = True
+        self.show_sign = True
+        self.show_percent = True
+
+    def configure(self, settings):
+        """Update appearance switches from the saved settings."""
+        changed = ((self.show_cable, self.show_sign, self.show_percent)
+                   != (settings.get("show_cable", True), settings.get("show_sign", True),
+                       settings.get("show_percent", True)))
+        self.show_cable = settings.get("show_cable", True)
+        self.show_sign = settings.get("show_sign", True)
+        self.show_percent = settings.get("show_percent", True)
+        if changed:
+            self.pictures.clear()
+            self.sign_of = None
 
     # --- controls -------------------------------------------------------
     def aim(self, **targets):
@@ -308,7 +323,7 @@ class Rig:
         p.translate(0, toes)
         p.scale(1 - stretch * 0.62, 1 + stretch)
         p.translate(0, -toes)
-        if surging:
+        if surging and self.show_cable:
             p.drawPixmap(-ANCHOR, self.picture("cable", looks, v))
             p.save()
             self.stand(p, v, 0)
@@ -326,8 +341,9 @@ class Rig:
                 outfits.draw_headwear(p, self.outfit, v, self.clock, self.hacking)
             p.restore()
         p.restore()
-        p.drawPixmap(-ANCHOR, self.picture("sign", (self.page, *looks), v))
-        if self.shimmering():
+        if self.show_sign:
+            p.drawPixmap(-ANCHOR, self.picture("sign", (self.page, *looks), v))
+        if self.show_sign and self.shimmering():
             p.save()
             self.stand(p, v, 0)
             p.save()
@@ -394,18 +410,19 @@ class Rig:
         p.save()
         self.stand(p, v, breath)
         if part == "cable":
-            self.paint_cable(p, v, pulses=False)
+            if self.show_cable:
+                self.paint_cable(p, v, pulses=False)
             p.restore()
             return
         if part != "sign":
-            if "cable" not in without:
+            if self.show_cable and "cable" not in without:
                 self.paint_cable(p, v)
             for side in (-1, 1):
                 self.paint_wing(p, v, side)
             self.paint_feet(p, v)
             self.paint_body(p, v, part)
         hands = self.hands(v, breath)
-        for side, hand in zip((-1, 1), hands if part != "sign" else ()):
+        for side, hand in zip((-1, 1), hands if self.show_sign and part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
             bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
             arm.quadTo(bend, hand)
@@ -418,8 +435,9 @@ class Rig:
         if part != "sign":
             self.paint_head(p, v, breath, without)
         if part != "body":
-            self.paint_sign(p, v, breath, part)
-            self.paint_hands(p, hands)
+            if self.show_sign:
+                self.paint_sign(p, v, breath, part)
+                self.paint_hands(p, hands)
         p.restore()
 
     def paint_aura(self, p, v):
@@ -744,7 +762,7 @@ class Rig:
         p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
 
     def paint_sign(self, p, v, breath, part="all"):
-        if v["away"] > 0.97:
+        if not self.show_sign or v["away"] > 0.97:
             return
         p.save()
         self.to_sign(p, v, breath)
@@ -765,6 +783,8 @@ class Rig:
         p.restore()
 
     def shimmering(self):
+        if not self.show_percent:
+            return False
         _big, small, percent, icon = self.page
         return bool(small and not icon and self.surge > 0 and percent < 100
                     and self.value["away"] <= 0.97)
@@ -826,11 +846,12 @@ class Rig:
         else:
             write(big, QRectF(-58, -26, 116, 26), 21, ink)
             write(small, QRectF(-58, -2, 116, 16), 12, soft, bold=False)
-            p.setPen(NO_PEN)
-            p.setBrush(QColor("#1d3324" if terminal else "#44475a"))
-            p.drawRoundedRect(QRectF(-50, 18, 100, 5), 2.5, 2.5)
-            p.setBrush(GREEN if percent > 40 else ORANGE if percent > 20 else RED)
-            p.drawRoundedRect(QRectF(-50, 18, max(percent, 5), 5), 2.5, 2.5)
+            if self.show_percent:
+                p.setPen(NO_PEN)
+                p.setBrush(QColor("#1d3324" if terminal else "#44475a"))
+                p.drawRoundedRect(QRectF(-50, 18, 100, 5), 2.5, 2.5)
+                p.setBrush(GREEN if percent > 40 else ORANGE if percent > 20 else RED)
+                p.drawRoundedRect(QRectF(-50, 18, max(percent, 5), 5), 2.5, 2.5)
 
     @staticmethod
     def paint_icon(p, icon):

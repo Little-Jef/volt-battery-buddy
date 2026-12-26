@@ -52,6 +52,13 @@ class _Idle(c.Structure):
                 ("since", c.c_ulong), ("idle", c.c_ulong), ("event_mask", c.c_ulong)]
 
 
+class _Message(c.Structure):
+    _fields_ = [("type", c.c_int), ("serial", c.c_ulong), ("send_event", c.c_int),
+                ("display", c.c_void_p), ("window", c.c_ulong), ("kind", c.c_ulong),
+                ("format", c.c_int), ("data", c.c_long * 5),
+                ("spare", c.c_long * 12)]  # Xlib copies a whole XEvent, which is bigger
+
+
 class _Rect(c.Structure):
     _fields_ = [("x", c.c_short), ("y", c.c_short), ("width", c.c_ushort), ("height", c.c_ushort)]
 
@@ -94,6 +101,10 @@ class Desktop:
         self._idle = _function(xss, "XScreenSaverQueryInfo", integer, ptr, ulong, c.POINTER(_Idle))
         self._shape = _function(xext, "XShapeCombineRectangles", None, ptr, ulong, integer,
                                 integer, integer, c.POINTER(_Rect), integer, integer, integer)
+        self._send = _function(x11, "XSendEvent", integer, ptr, ulong, integer, c.c_long,
+                               c.POINTER(_Message))
+        self._power_on = _function(xext, "DPMSEnable", integer, ptr)
+        self._power_level = _function(xext, "DPMSForceLevel", integer, ptr, c.c_ushort)
         self._power = _function(xext, "DPMSInfo", integer, ptr, c.POINTER(c.c_ushort),
                                 c.POINTER(c.c_ubyte))
         # XWayland leaves these two out, and would log an error every time we asked.
@@ -122,6 +133,73 @@ class Desktop:
             values = list(c.cast(data, c.POINTER(c.c_ulong))[:count.value])
         self._free(data)
         return values
+
+    def text(self, window, name):
+        """A window property as a list of texts, or [] if it has none."""
+        kind, size = c.c_ulong(), c.c_int()
+        count, more, data = c.c_ulong(), c.c_ulong(), c.c_void_p()
+        failed = self._property(self.display, window, self.atom(name), 0, 64, 0, 0, c.byref(kind),
+                                c.byref(size), c.byref(count), c.byref(more), c.byref(data))
+        if failed or not data.value:
+            return []
+        found = c.string_at(data, count.value) if size.value == 8 else b""
+        self._free(data)
+        return [part.decode("utf-8", "replace") for part in found.split(b"\0") if part]
+
+    def programs(self):
+        """Ordinary windows, minimized ones too: [(window, process id, kind of program)]."""
+        found = []
+        for window in self.numbers(self.root, "_NET_CLIENT_LIST"):
+            kinds = self.numbers(window, "_NET_WM_WINDOW_TYPE")
+            if kinds and self.atom("_NET_WM_WINDOW_TYPE_NORMAL") not in kinds:
+                continue
+            pid = (self.numbers(window, "_NET_WM_PID") or [0])[0]
+            if pid != os.getpid():
+                found.append((window, pid, (self.text(window, "WM_CLASS") or [""])[-1]))
+        return found
+
+    def open_windows(self):
+        return set(self.numbers(self.root, "_NET_CLIENT_LIST"))
+
+    def close(self, window):
+        """Ask a window to close, like clicking its X. It can still ask you to save."""
+        message = _Message(type=33, window=window, kind=self.atom("_NET_CLOSE_WINDOW"), format=32)
+        message.data[1] = 2  # you asked for it, not the program itself
+        self._send(self.display, self.root, 0, 0x180000, c.byref(message))
+        self._sync(self.display, 0)
+
+    def is_buried(self, window):
+        """Whether an ordinary window is over one that should always be on top."""
+        stack = self.numbers(self.root, "_NET_CLIENT_LIST_STACKING")
+        if window not in stack:  # hidden, or the desktop doesn't manage it
+            return False
+        for other in stack[stack.index(window) + 1:]:
+            kinds = self.numbers(other, "_NET_WM_WINDOW_TYPE")
+            state = self.numbers(other, "_NET_WM_STATE")
+            if ((not kinds or self.atom("_NET_WM_WINDOW_TYPE_NORMAL") in kinds)
+                    and not any(self.atom("_NET_WM_STATE_" + name) in state
+                                for name in ("ABOVE", "FULLSCREEN", "HIDDEN"))):
+                return True
+        return False
+
+    def put_on_top(self, window):
+        """Set "always on top" afresh. Xfce sometimes forgets it, while still listing it as set."""
+        for on in (0, 1):
+            message = _Message(type=33, window=window, kind=self.atom("_NET_WM_STATE"), format=32)
+            message.data[0], message.data[1] = on, self.atom("_NET_WM_STATE_ABOVE")
+            message.data[3] = 1
+            self._send(self.display, self.root, 0, 0x180000, c.byref(message))
+        self._sync(self.display, 0)
+
+    def turn_screen_off(self):
+        """Until you touch the mouse or keyboard. False if this desktop won't let him."""
+        if not self.has_power:
+            return False
+        self._power_on(self.display)
+        self._sync(self.display, 0)
+        self._power_level(self.display, 3)
+        self._sync(self.display, 0)
+        return True
 
     def active(self):
         """The window you're using right now, or None."""

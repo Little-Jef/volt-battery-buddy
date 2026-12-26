@@ -24,6 +24,8 @@ from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import battery
+import battery_limit
+import night
 import outfits
 import remote
 from desktop import FLOATING, Desktop, monitor_at, monitors
@@ -49,6 +51,8 @@ SCALES = {"small": 0.8, "medium": 1.0, "large": 1.25}
 # Energy: how long between fidgets, between walks, and before he gets bored (in seconds)
 ENERGY = {"calm": (2.5, 3, math.inf), "normal": (1, 1, 600), "playful": (0.55, 0.5, 240)}
 NOTE_TIME, NOTE_PAGE = 8, 3.5   # seconds a message stays up, and each part of a long one
+WAYLAND_NOTE = ["You're using Wayland,", "so I can't see most windows", "or your mouse. Sorry!"]
+NIGHT_ASK, NIGHT_WAIT, NIGHT_PAUSE = 6, 120, 5  # seconds: see mind_the_night
 FOCUS = 25                 # minutes, unless you ask for something else
 TRICKS = ("flip", "whirl", "toss", "loop")
 BEAT = 1.9                 # dance moves a second. He can't hear the music, only that there is some
@@ -93,6 +97,7 @@ class Buddy(QWidget):
         self.info = battery.read()
 
         self.rig = Rig()
+        self.rig.configure(self.settings)
         self.plugged_at = 0.0
         self.clock = 0.0
         self.state, self.since = "stand", 0.0
@@ -103,6 +108,10 @@ class Buddy(QWidget):
         self.note, self.note_since, self.note_until = [], 0.0, 0.0  # the one on his sign, in parts
         self.focus = None          # the focus timer: "work" or "break", when it began, and its end
         self.nags, self.next_nag = 0, 0.0
+        self.card = None           # the checklist for the night, while it's open
+        self.plan = None           # what you chose on it, while the limit is being lowered
+        self.closing = None        # {window: name} still to close, since when, and what's next
+        self.good_night = None     # when to turn the screen off or sleep, and which
         self.queue = {}            # events waiting for a reaction: name -> (when, details)
         self.after_landing = None
         self.fly_x = 0.0
@@ -145,7 +154,7 @@ class Buddy(QWidget):
         self.locked = self.frozen = False
         self.cursor, self.cursor_moved = QPointF(), -99.0
         self.next_act, self.next_walk = 3.0, 8.0
-        self.next_watch = self.next_sense = 0.0
+        self.next_watch = self.next_sense = self.next_lift = 0.0
         self.velocity = QPointF()
         self.offset = 0.0          # how far along the window he's standing
         self.walk_to = 0.0
@@ -183,6 +192,7 @@ class Buddy(QWidget):
         self.panel.thermometer = self.senses.temperature
         self.panel.origin = lambda: self.above(149)
         self.panel.quit_clicked.connect(self.leave)
+        self.panel.helper_ended.connect(self.limit_lowered)
 
         self.panel.about = lambda: self.mind.about(self.hour(), self.settings.get("bedtime", BEDTIME),
                                                     self.today())
@@ -204,9 +214,10 @@ class Buddy(QWidget):
         self.clickable()
 
     def clickable(self):
-        """Clicks land on Volt and his sign. Everywhere else they go straight through."""
-        boxes = [(FEET.x() - 64, FEET.y() - 181, 128, 60),   # the sign
-                 (FEET.x() - 50, FEET.y() - 121, 100, 124)]  # Volt
+        """Clicks land on Volt and, when enabled, his sign."""
+        boxes = [(FEET.x() - 50, FEET.y() - 121, 100, 124)]  # Volt
+        if self.settings.get("show_sign", True):
+            boxes.insert(0, (FEET.x() - 64, FEET.y() - 181, 128, 60))
         if self.state == "tucked":
             boxes = [(FEET.x() - 54, FEET.y() - 121, 108, 121 - DIP)]
         self.desktop.catch_clicks_in(int(self.winId()),
@@ -426,7 +437,7 @@ class Buddy(QWidget):
         """Do what the volt command asks. Returns whether he could, and what to print."""
         orders = {"say": self.told_say, "trick": self.told_trick, "outfit": self.told_outfit,
                   "hide": self.told_hide, "show": self.told_show, "status": self.told_status,
-                  "focus": self.told_focus}
+                  "focus": self.told_focus, "goodnight": self.told_goodnight}
         if command not in orders:
             return False, "Volt doesn't know that one. He may need a restart after an update."
         if command != "status":
@@ -499,6 +510,12 @@ class Buddy(QWidget):
         self.start_focus(minutes)
         return True, f"Focusing for {minutes} min. To stop early: volt focus stop"
 
+    def told_goodnight(self, _text):
+        if self.menu or self.closing or self.good_night:
+            return False, "Volt is busy. Try again in a moment."
+        self.prepare_night()
+        return True, "Look at the list on your screen. Nothing closes until you say so."
+
     def told_status(self, _text):
         doing = {"sleep": "asleep", "hang": "asleep upside down", "tucked": "hiding in the corner",
                  "walk": "going for a walk", "fly": "flying", "chase": "chasing your mouse",
@@ -531,6 +548,84 @@ class Buddy(QWidget):
             self.rig.kick(squash=-3, ear_l=-260, ear_r=260)
             if self.state == "stand" and self.act in (None, *FIDGETS):
                 self.do("tada", 1.1)
+
+    def mention_wayland(self):
+        """Explain once, after saying hello, why he doesn't chase the mouse or sit on windows."""
+        if (self.clock > 7 and os.environ.get("WAYLAND_DISPLAY")
+                and not self.settings.get("told_wayland")):
+            self.settings["told_wayland"] = True
+            battery.save_settings(self.settings)
+            self.notes.append(list(WAYLAND_NOTE))
+
+    # --- getting ready for the night ------------------------------------
+    def prepare_night(self):
+        """Show the checklist. Nothing is closed until you press its button."""
+        if self.card or self.closing or self.good_night:
+            return
+        if self.panel.opened:
+            self.panel.pop_close()
+        can_lower = "70" in battery_limit.options() and self.settings.get("limit") != "70"
+        self.card = night.NightCard(self.settings, self.desktop, can_lower)
+        self.card.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.card.destroyed.connect(self.card_gone)
+        self.card.chosen.connect(self.start_night)
+        self.card.open_near(self.above(75))
+
+    def card_gone(self):
+        self.card = None
+
+    def start_night(self, windows, lower, ending):
+        """The limit goes first, as it needs you there to type a password."""
+        if not lower:
+            self.close_programs(windows, ending)
+        elif self.panel.job:
+            self.card.wait("Volt is still checking the limit. Try again in a moment.", False)
+        else:
+            self.plan = windows, ending
+            self.card.wait("Waiting for your password...", True)
+            self.panel.run_helper("70")
+
+    def limit_lowered(self, worked):
+        plan, self.plan = self.plan, None
+        if plan is None:
+            return
+        if worked:
+            self.close_programs(*plan)
+        elif self.card:
+            self.card.wait("The limit wasn't changed, so nothing was closed. Try again, "
+                           "or untick the battery line.", False)
+
+    def close_programs(self, windows, ending):
+        if self.card:
+            self.card.close()
+        for window in windows:
+            self.desktop.close(window)
+        self.closing = dict(windows), self.clock, ending, False
+        self.say("Tidying up", 4)
+
+    def mind_the_night(self):
+        """Wait for programs to close. If one stays open, leave the screen on so you can save."""
+        if self.good_night and self.clock >= self.good_night[0]:
+            ending, self.good_night = self.good_night[1], None
+            if ending == "sleep":
+                night.sleep_now()
+            elif not self.desktop.turn_screen_off():
+                self.notes.append(["I can't turn off", "the screen here"])
+        if not self.closing:
+            return
+        windows, since, ending, asked = self.closing
+        still = self.desktop.open_windows() & windows.keys()
+        if not still:
+            self.closing = None
+            self.good_night = self.clock + NIGHT_PAUSE, ending
+            self.say("Good night!", NIGHT_PAUSE)
+            self.when_landed(self.nap)
+        elif not asked and self.clock > since + NIGHT_ASK:
+            self.closing = windows, since, ending, True
+            self.notes.append([windows[min(still)], "is still open.", "Unsaved work?"])
+        elif self.clock > since + NIGHT_WAIT:
+            self.closing = None
+            self.notes.append(["Some programs", "are still open, so", "I left it all on"])
 
     # --- the focus timer ------------------------------------------------
     @staticmethod
@@ -835,7 +930,11 @@ class Buddy(QWidget):
 
     def setting_changed(self, name):
         value = self.settings[name]
-        if name == "outfit":
+        if name in ("show_cable", "show_sign", "show_percent"):
+            self.rig.configure(self.settings)
+            if name == "show_sign":
+                self.clickable()
+        elif name == "outfit":
             self.dress()
         elif name == "dance":
             self.wear_headphones()
@@ -892,6 +991,8 @@ class Buddy(QWidget):
             things.append(Item("Change outfit", "outfit", lambda: self.when_landed(self.next_outfit)))
         rest = [Item("Stop the timer", "focus", self.stop_focus) if self.focus else
                 Item(f"Focus for {FOCUS} minutes", "focus", self.start_focus),
+                Item("Get ready for the night", "nap", self.prepare_night,
+                     enabled=not (self.card or self.closing or self.good_night)),
                 Item("Battery panel", "battery", self.toggle_panel)]
         if not hidden:
             rest.append(Item("Minimize to corner", "minimize", self.minimize))
@@ -1135,6 +1236,10 @@ class Buddy(QWidget):
                 if hide:
                     self.stick.hide()
                     self.bug.hide()
+        if (self.isVisible() and self.clock >= self.next_lift
+                and self.desktop.is_buried(int(self.winId()))):
+            self.next_lift = self.clock + 5  # some desktops may never allow it, so don't insist
+            self.desktop.put_on_top(int(self.winId()))
         if self.settings.get("stay") and self.state in ("stand", "sleep"):
             self.feet = self.on_screen(self.feet)  # his monitor may have been unplugged
         self.away = self.desktop.idle_seconds()
@@ -1261,6 +1366,9 @@ class Buddy(QWidget):
         if self.clock >= self.next_watch:
             self.next_watch = self.clock + (1.0 if self.state in ("sleep", "hang") else 0.5)
             self.watch()
+        self.mention_wayland()
+        if self.closing or self.good_night:
+            self.mind_the_night()
         if self.note or self.notes:
             self.show_notes()
         getattr(self, "step_" + self.state)(dt)
@@ -1476,7 +1584,8 @@ class Buddy(QWidget):
         aim = dict(lean=0, spin=0, squash=0, hop=0, turn=0, nod=0, tilt=0, ear_l=-droop,
                    ear_r=droop, swing=0, spread=0, power=0, tuck=0,
                    pat=0, point=0, fan=0, hang=0, away=0,
-                   glow=1 if plugged else 0, plug=1 if plugged and grounded else 0)
+                   glow=1 if plugged else 0,
+                   plug=1 if plugged and grounded and self.settings.get("show_cable", True) else 0)
         mood = ("worried" if low or self.offline or self.hot else "drowsy" if self.night else
                 {"sleepy": "drowsy", "content": "calm"}.get(self.feeling, self.feeling))
         rig.hacking = self.act == "hack" and self.state == "stand"
@@ -1774,13 +1883,17 @@ class Buddy(QWidget):
         info = self.info
         pages = [battery.describe(info, self.settings.get("limit"))]
         if info["health"]:
-            pages.append(f"Health {info['health']}%")
+            pages.append(f"Health {info['health']}%" if self.settings.get("show_percent", True)
+                         else "Healthy")
         tail, hours = battery.time_left(info, self.settings.get("limit"))
         if hours is not None:
             pages.append(f"{battery.format_hours(hours)} {tail}")
         if battery.goal(self.settings.get("limit")):
             pages.append(f"Limit {self.settings['limit']}%")
-        pages = [(f"{info['percent']}%", page, "") for page in pages]
+        if self.settings.get("show_percent", True):
+            pages = [(f"{info['percent']}%", page, "") for page in pages]
+        else:
+            pages = [(page, "", "") for page in pages]
         if self.offline:
             pages.insert(1, ("No signal", "Looking...", "no-wifi"))
         if self.hot:

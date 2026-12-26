@@ -23,6 +23,7 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, n
 | ![The battery panel with charge, health, power, limit buttons and a trend chart](docs/panel.png) | ![The menu with tricks, outfits, quiet mode and more](docs/menu.png) |
 
 Double-click for a trick. Choose **Minimize to corner** and he hides until you click him.
+On the Volt page, you can also hide his charging cable, battery sign or battery percentage.
 
 ## Will it work on my laptop?
 
@@ -35,7 +36,7 @@ Double-click for a trick. Choose **Minimize to corner** and he hides until you c
 | Other X11 desktops (KDE Plasma, Cinnamon, MATE and more) | Should work, not tried yet |
 | Other Wayland desktops (KDE Plasma, Sway, Hyprland and more) | Should run, not tried yet |
 
-On Wayland he runs through XWayland, which most desktops include. There he can't see native Wayland windows, so he only sits on windows of apps that use X11. He often can't tell when you're away either, so he may not fall asleep by himself.
+On Wayland he runs through XWayland, which most desktops include. There he can't see native Wayland windows, so he only sits on windows of apps that use X11. He also can't see your mouse unless it's over him or one of those windows, so he usually can't chase it. He tells you this once, the first time he runs there. He often can't tell when you're away either, so he may not fall asleep by himself.
 
 **The charge limit** depends on the laptop:
 
@@ -43,6 +44,7 @@ On Wayland he runs through XWayland, which most desktops include. There he can't
 |---|---|---|
 | Dynabook Portege X40-K | The laptop's own firmware setting | Tested, works |
 | Laptops with a `charge_control_end_threshold` file (many ThinkPad, ASUS, Dell, Framework, LG, Samsung and System76 models) | The standard Linux way | **Experimental:** not tried on a real one yet |
+| Lenovo laptops with writable `charge_types` modes | `Long_Life` for 80%, `Standard` for 100% | Experimental |
 | Others | | Volt works, without the limit |
 
 To see if yours has the standard file:
@@ -54,6 +56,8 @@ ls /sys/class/power_supply/BAT*/charge_control_end_threshold
 **Tried him on your laptop?** Please [fill in a short report](https://github.com/Little-Jef/volt-battery-buddy/issues/new?template=laptop-report.yml), whether it worked or not. That's how these tables grow.
 
 ## Install
+
+**Update your system and restart first.** Volt needs PyQt6, which shares the Qt libraries with KDE Plasma and many apps. Adding it to an outdated system can mix old and new versions of Qt, and then your desktop or apps may not open. If that happens, press Ctrl+Alt+F3, log in, install all updates and restart.
 
 ### Debian, Ubuntu, Mint and Kali
 
@@ -129,6 +133,16 @@ Right-click Volt and choose **Focus for 25 minutes**. He sits quietly in the cor
 
 For a different length, use `volt focus 50` in a terminal. The break is a fifth of that, up to 15 minutes.
 
+## Get ready for the night
+
+Leaving the computer on overnight? Right-click Volt and choose **Get ready for the night**. He lists the heavy programs you have open, and you pick what to do:
+
+- **Close programs.** They're asked to close normally, so they can still offer to save your work. He never forces them. Terminals and code editors start out unticked, as they often have something running.
+- **Rest the battery at 70%,** if your laptop supports it. The limit stays there until you change it. While it drops to 70%, some laptops run on battery even though they're plugged in.
+- **Turn the screen off, or put the computer to sleep.** Sleep keeps it coolest, but stops everything, including downloads.
+
+If a program stays open, he leaves the screen on, so you can check it for unsaved work. He only sees programs with a window, so servers and other background work keep running. On Wayland he can only list apps that use X11.
+
 ## Talk to him from the terminal
 
 While Volt is running, the `volt` command lets you, or any script, talk to him:
@@ -139,6 +153,7 @@ volt trick flip                   # flip, whirl, toss or loop, or leave it out f
 volt outfit santa                 # santa, hacker, none or auto
 volt focus 50                     # time 50 minutes of work, or 25 without a number
 volt focus stop                   # stop the timer early
+volt goodnight                    # open the checklist for the night
 volt hide                         # tuck him into the corner
 volt show                         # bring him back
 volt status                       # how the battery and Volt are doing
@@ -150,7 +165,7 @@ From a checkout, use `./volt` instead.
 
 ## Privacy
 
-Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, where a notification popped up, and whether something is playing, but never what. His Computer page lists busy apps while it's open, and saves nothing.
+Volt never connects to the internet and has no tracking. He doesn't record what you type or read your notifications: he only checks how long ago you last touched the mouse or keyboard, where a notification popped up, and whether something is playing, but never what. His Computer page lists busy apps while it's open, and saves nothing. The checklist for the night looks at which programs are open, and remembers only which ones you ticked or unticked.
 
 The `volt` command reaches him through a file in his folder that only your user account can open.
 
@@ -169,7 +184,7 @@ Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) has ideas for every skill level
 | `buddy.py` | What Volt decides to do |
 | `rig.py`, `outfits.py`, `prop.py` | How he moves, what he wears, and his toys |
 | `mind.py` | His moods and memory |
-| `panel.py`, `menu.py` | The windows |
+| `panel.py`, `menu.py`, `night.py` | The windows |
 | `desktop.py`, `senses.py`, `system.py` | What he notices about the computer |
 | `remote.py`, `volt` | The `volt` command |
 | `battery.py`, `battery_limit.py` | Battery readings and the charge limit |

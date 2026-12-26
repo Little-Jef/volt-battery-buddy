@@ -24,6 +24,7 @@ py-modules = [
     "desktop",
     "menu",
     "mind",
+    "night",
     "outfits",
     "panel",
     "prop",

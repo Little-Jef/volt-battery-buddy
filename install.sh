@@ -114,7 +114,7 @@ optional_packages=$(printf '%s\n' "$missing" | sed -n 's/^optional_packages=//p'
 case "$family" in
     debian) package_command="sudo apt install" ;;
     fedora) package_command="sudo dnf install" ;;
-    arch) package_command="sudo pacman -S" ;;
+    arch) package_command="sudo pacman -Syu" ;;  # -S alone can mix old and new Qt
     *) package_command="" ;;
 esac
 if [ -n "$required" ]; then
@@ -130,6 +130,18 @@ if [ -n "$required" ]; then
                 echo "Then open a new terminal and run: volt-battery-buddy"
                 exit 1
             fi ;;
+    esac
+    case "$family" in
+        debian) update="sudo apt update && sudo apt upgrade" ;;
+        fedora) update="sudo dnf upgrade --refresh" ;;
+        *) update="" ;;
+    esac
+    case "$family $required" in
+        arch*) echo "The command below also updates your whole system. Restart when it's done." ;;
+        *PyQt6*)
+            echo "Update your whole system and restart first. Mixing old and new versions of Qt"
+            echo "can stop your desktop and apps from opening."
+            [ -z "$update" ] || echo "Update with: $update" ;;
     esac
     if [ -n "$required_packages" ] && [ -n "$package_command" ]; then
         echo "Install them with: $package_command $required_packages"

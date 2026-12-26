@@ -109,6 +109,7 @@ def main():
     outfit.add_argument("name", nargs="?")
     focus = commands.add_parser("focus", help="time some work and then a break, or: focus stop")
     focus.add_argument("name", nargs="?", metavar="MINUTES")
+    commands.add_parser("goodnight", help="get the computer ready for the night")
     commands.add_parser("hide", help="hide in the corner")
     commands.add_parser("show", help="come back out")
     commands.add_parser("status", help="how the battery and Volt are doing")

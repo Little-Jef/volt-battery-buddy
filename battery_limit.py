@@ -50,14 +50,56 @@ def batteries():
 
 
 def method():
-    """How this laptop's limit can be set: "dynabook", "standard" or None."""
+    """How this laptop's limit can be set: "dynabook", "standard", "lenovo" or None."""
     if read_text(DMI / "product_name") == SUPPORTED_MODEL:
         return "dynabook"
-    return "standard" if any((b / END).exists() for b in batteries()) else None
+    if any((b / END).exists() for b in batteries()):
+        return "standard"
+    if any(lenovo_modes(b) for b in batteries()):
+        return "lenovo"
+    return None
 
 
 def options():
-    return {"dynabook": ("100", "80", "70", "auto"), "standard": ("100", "80", "70")}.get(method(), ())
+    return {"dynabook": ("100", "80", "70", "auto"),
+            "standard": ("100", "80", "70"),
+            "lenovo": ("100", "80")}.get(method(), ())
+
+
+def lenovo_modes(battery):
+    """Modes supported by Lenovo's Linux charge_types battery attribute."""
+    text = read_text(battery / "charge_types")
+    modes = set(re.findall(r"[A-Za-z_]+", text))
+    return modes if "Standard" in modes or "Long_Life" in modes else set()
+
+
+def lenovo_limit():
+    for battery in batteries():
+        text = read_text(battery / "charge_types")
+        if not text:
+            continue
+        active = re.findall(r"\[([A-Za-z_]+)\]", text)
+        if active:
+            return 80 if "Long_Life" in active else 100
+        if text.strip() == "Long_Life":
+            return 80
+        if "Standard" in re.findall(r"[A-Za-z_]+", text):
+            return 100
+    return None
+
+
+def set_lenovo(limit):
+    mode = "Long_Life" if limit == 80 else "Standard"
+    for battery in batteries():
+        if not lenovo_modes(battery):
+            continue
+        try:
+            (battery / "charge_types").write_text(mode)
+        except OSError as error:
+            sys.exit(f"This laptop refused a {limit}% limit ({error.strerror}).")
+    now = lenovo_limit()
+    if now != limit:
+        sys.exit(f"The laptop chose {now}% instead of {limit}%.")
 
 
 # --- the standard Linux way --------------------------------------------------
@@ -179,14 +221,19 @@ def main():
     how = method()
     if how is None:
         sys.exit("This laptop doesn't offer a charge limit that Volt knows how to set.")
-    if os.geteuid() != 0 and not (how == "standard" and command == "status"):
+    if os.geteuid() != 0 and not (how in ("standard", "lenovo") and command == "status"):
         sys.exit(f"This needs admin rights. Run: sudo python3 {sys.argv[0]} {command}")
     restoring = command == "restore"
     if restoring:
         command = saved_choice()
     if command != "status" and command not in options():
         sys.exit(f"This laptop doesn't have the {command} setting.")
-    limit = use_standard(command, restoring) if how == "standard" else use_dynabook(command, restoring)
+    if how == "standard":
+        limit = use_standard(command, restoring)
+    elif how == "lenovo":
+        limit = use_lenovo(command, restoring)
+    else:
+        limit = use_dynabook(command, restoring)
     if command != "status" and not restoring and SAVED.exists():
         SAVED.write_text(command + "\n")
     print("Charge limit:", limit)
@@ -200,6 +247,15 @@ def use_standard(command, restoring):
     if command != "status":
         set_standard(int(command))
     now = standard_limit()
+    return "unknown" if now is None else "100% (no limit)" if now == 100 else f"{now}%"
+
+
+def use_lenovo(command, restoring):
+    if restoring:
+        print(f"Before:       {lenovo_limit()}%")
+    if command != "status":
+        set_lenovo(int(command))
+    now = lenovo_limit()
     return "unknown" if now is None else "100% (no limit)" if now == 100 else f"{now}%"
 
 

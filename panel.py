@@ -361,6 +361,7 @@ class Choice(QHBoxLayout):
 
 class Panel(QWidget):
     limit_changed = pyqtSignal(str)
+    helper_ended = pyqtSignal(bool)  # whether the limit script worked
     stay_changed = pyqtSignal(bool)
     setting_changed = pyqtSignal(str)
     quit_clicked = pyqtSignal()
@@ -535,11 +536,21 @@ class Panel(QWidget):
         self.dance.toggled.connect(lambda on: self.set_option("dance", on))
         self.stay = QCheckBox("Stay where I put you", checked=self.settings.get("stay", False))
         self.stay.toggled.connect(self.stay_changed)
+        self.show_cable = QCheckBox("Show charging cable",
+                                    checked=self.settings.get("show_cable", True))
+        self.show_cable.toggled.connect(lambda on: self.set_option("show_cable", on))
+        self.show_sign = QCheckBox("Show battery sign",
+                                   checked=self.settings.get("show_sign", True))
+        self.show_sign.toggled.connect(lambda on: self.set_option("show_sign", on))
+        self.show_percent = QCheckBox("Show battery percentage",
+                                      checked=self.settings.get("show_percent", True))
+        self.show_percent.toggled.connect(lambda on: self.set_option("show_percent", on))
         if "autostart" not in self.settings:  # on by default, until you untick it
             self.set_autostart(True)
         login = QCheckBox("Start at login", checked=AUTOSTART.exists())
         login.toggled.connect(self.set_autostart)
-        for tick in (self.quiet, self.dance, self.stay, login):
+        for tick in (self.quiet, self.dance, self.stay, self.show_cable,
+                     self.show_sign, self.show_percent, login):
             box.addWidget(tick)
         box.addStretch()
         row = QHBoxLayout()
@@ -677,6 +688,7 @@ class Panel(QWidget):
             self.job = None
             self.set_busy(False)
             self.show_mode("Could not start pkexec, so nothing was changed.")
+            self.helper_ended.emit(False)
 
     def helper_done(self, code, _status):
         out = bytes(self.job.readAllStandardOutput()).decode()
@@ -698,6 +710,7 @@ class Panel(QWidget):
         else:
             last = err.splitlines()[-1] if err else "unknown error"
             self.show_mode(f"Problem: {last}. Press Check now to see the current limit.")
+        self.helper_ended.emit(bool(code == 0 and found))
 
     # --- fresh numbers --------------------------------------------------
     def refresh(self, info):

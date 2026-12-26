@@ -24,7 +24,9 @@ import battery  # noqa: E402
 import battery_limit  # noqa: E402
 import buddy  # noqa: E402
 import desktop  # noqa: E402
+import night  # noqa: E402
 import panel  # noqa: E402
+import system  # noqa: E402
 from desktop import Window  # noqa: E402
 from mind import Mind  # noqa: E402
 from rig import MOODS, SPRINGS, Rig  # noqa: E402
@@ -37,12 +39,35 @@ BATTERY = {"percent": 60, "status": "Discharging", "plugged": False, "health": 8
 class PretendDesktop:
     def __init__(self):
         self.front, self.idle, self.popup = None, 0, None
+        self.open, self.stubborn, self.asked, self.dark = [], set(), [], False
+        self.buried, self.lifts = False, 0
 
     def active(self):
         return self.front
 
     def window(self, window):
         return self.front if self.front and self.front.id == window else None
+
+    def is_buried(self, _window):
+        return self.buried
+
+    def put_on_top(self, _window):
+        self.lifts += 1
+
+    def programs(self):
+        return self.open
+
+    def open_windows(self):
+        return {window for window, _pid, _kind in self.open}
+
+    def close(self, window):
+        self.asked.append(window)
+        if window not in self.stubborn:
+            self.open = [program for program in self.open if program[0] != window]
+
+    def turn_screen_off(self):
+        self.dark = True
+        return True
 
     def idle_seconds(self):
         return self.idle
@@ -81,6 +106,7 @@ class PretendSenses(QObject):
 class VoltTest(unittest.TestCase):
     def setUp(self):
         random.seed(1)
+        os.environ.pop("WAYLAND_DISPLAY", None)
         folder = Path(tempfile.mkdtemp())
         battery.DATA, battery.SETTINGS = folder, folder / "settings.json"
         battery.HEALTH_LOG = folder / "health.csv"
@@ -126,6 +152,126 @@ class VoltTest(unittest.TestCase):
             with mock.patch.dict(os.environ, QT_QPA_PLATFORM=before, DISPLAY=display):
                 buddy.use_x11()
                 self.assertEqual(os.environ["QT_QPA_PLATFORM"], after)
+
+    def bedside(self):
+        """Open the checklist with a heavy browser, a small editor and a heavy terminal."""
+        self.volt.desktop.open = [(1, 10, "Firefox"), (2, 20, "Mousepad"), (3, 30, "QTerminal")]
+        P = system.Process
+        before = (1000, 0), {p: P(1, "x", 0, 0) for p in (10, 11, 20, 30, 31)}
+        after = (2000, 0), {10: P(1, "firefox", 10, 0.3), 11: P(10, "Web Content", 90, 0.5),
+                            20: P(1, "mousepad", 0, 0.05), 30: P(1, "qterminal", 0, 0.1),
+                            31: P(30, "node", 50, 2.0)}
+        with mock.patch.object(system, "snapshot", side_effect=[before, after]):
+            self.volt.prepare_night()
+            self.volt.card.look.stop()
+            self.volt.card.fill()
+        return self.volt.card
+
+    def test_the_night_checklist_only_lists_heavy_programs_and_spares_terminals(self):
+        card = self.bedside()
+        self.assertEqual({name: tick.isChecked() for name, (tick, _) in card.ticks.items()},
+                         {"Firefox": True, "Terminal": False})
+        self.assertIn("10% processor, 0.8 GB", card.ticks["Firefox"][0].text())
+        self.assertEqual(self.volt.desktop.asked, [])
+        card.close()
+        self.run_for(10)
+        self.assertEqual(self.volt.desktop.asked, [])
+        self.assertFalse(self.volt.desktop.dark)
+
+    def test_comes_back_on_top_when_a_window_covers_him(self):
+        self.run_for(3)
+        self.assertEqual(self.volt.desktop.lifts, 0)
+        self.volt.desktop.buried = True
+        self.run_for(1)
+        self.assertEqual(self.volt.desktop.lifts, 1)
+        self.run_for(9)  # a desktop that won't allow it isn't asked all the time
+        self.assertLessEqual(self.volt.desktop.lifts, 3)
+
+    def test_the_night_checklist_is_in_the_center_of_the_screen(self):
+        card = self.bedside()
+        screen = QApplication.primaryScreen().geometry().center()
+        off = card.geometry().center() - screen
+        self.assertLessEqual(max(abs(off.x()), abs(off.y())), 1)
+
+    def test_getting_ready_for_the_night(self):
+        card = self.bedside()
+        card.lower.setChecked(False)
+        card.go.click()
+        self.assertEqual(self.volt.desktop.asked, [1])
+        self.run_for(3)
+        self.assertFalse(self.volt.desktop.dark)
+        self.run_for(5)
+        self.assertTrue(self.volt.desktop.dark)
+        self.assertEqual(self.volt.settings["night_close"], {"Firefox": True, "Terminal": False})
+
+    def test_the_screen_stays_on_while_a_program_wants_to_save(self):
+        self.volt.desktop.stubborn = {1}
+        card = self.bedside()
+        card.lower.setChecked(False)
+        card.go.click()
+        self.run_for(8)
+        self.assertEqual(self.volt.note[0], "Firefox")
+        self.run_for(20)
+        self.assertFalse(self.volt.desktop.dark)
+        self.volt.desktop.open = []  # you saved it
+        self.run_for(7)
+        self.assertTrue(self.volt.desktop.dark)
+
+    def test_he_gives_up_on_a_program_that_never_closes(self):
+        self.volt.desktop.stubborn = {1}
+        card = self.bedside()
+        card.lower.setChecked(False)
+        card.go.click()
+        self.run_for(140, fps=20)
+        self.assertIsNone(self.volt.closing)
+        self.assertFalse(self.volt.desktop.dark)
+        self.assertEqual(self.volt.desktop.asked, [1])
+
+    def test_nothing_closes_if_the_night_limit_fails(self):
+        card = self.bedside()
+        self.volt.panel.run_helper = lambda command: self.assertEqual(command, "70")
+        card.go.click()
+        self.volt.panel.helper_ended.emit(False)
+        self.run_for(10)
+        self.assertEqual(self.volt.desktop.asked, [])
+        self.assertTrue(card.go.isEnabled())
+        card.go.click()
+        self.volt.panel.helper_ended.emit(True)
+        self.assertEqual(self.volt.desktop.asked, [1])
+
+    def test_the_night_can_end_in_sleep(self):
+        card = self.bedside()
+        card.lower.setChecked(False)
+        card.pick("sleep")
+        with mock.patch.object(night, "sleep_now") as sleep:
+            card.go.click()
+            self.run_for(8)
+        sleep.assert_called_once()
+        self.assertFalse(self.volt.desktop.dark)
+
+    def test_sandboxed_programs_start_unticked(self):
+        nothing = (0, 0), {}
+        self.assertEqual(night.heavy_programs([(5, 2, "Spotify")], nothing, nothing),
+                         [("Spotify", {5}, "couldn't measure", True)])
+
+    def test_he_explains_wayland_once_after_saying_hello(self):
+        with mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0"):
+            self.run_for(5)
+            self.assertFalse(self.volt.note)
+            self.run_for(4)
+            self.assertEqual(self.volt.note, buddy.WAYLAND_NOTE)
+            self.run_for(20)
+            self.assertFalse(self.volt.note)
+            again = buddy.Buddy()  # the next time he starts
+            again.timer.stop()
+            for _ in range(600):
+                again.step(1 / 60)
+            self.assertFalse(again.note or again.notes)
+
+    def test_he_doesnt_mention_wayland_on_x11(self):
+        self.run_for(12)
+        self.assertFalse(self.volt.note or self.volt.notes)
+        self.assertNotIn("told_wayland", self.volt.settings)
 
     def run_for(self, seconds, fps=60, each=None):
         seen = []
@@ -758,6 +904,25 @@ class VoltTest(unittest.TestCase):
         self.pick("Do a trick")
         self.assertEqual(self.volt.state, "fly")
         self.assertIn("trick", self.run_for(4))
+
+    def test_appearance_switches_hide_cable_sign_and_percentage(self):
+        self.volt.message_until = 0
+        self.volt.panel.show_cable.setChecked(False)
+        self.volt.panel.show_sign.setChecked(False)
+        self.volt.panel.show_percent.setChecked(False)
+        self.assertFalse(self.volt.rig.show_cable)
+        self.assertFalse(self.volt.rig.show_sign)
+        self.assertFalse(self.volt.rig.show_percent)
+        self.assertNotIn("60%", self.volt.sign_text())
+        self.assertFalse(self.volt.rig.show_sign)
+
+        self.volt.panel.show_cable.setChecked(True)
+        self.volt.panel.show_sign.setChecked(True)
+        self.volt.panel.show_percent.setChecked(True)
+        self.assertTrue(self.volt.rig.show_cable)
+        self.assertTrue(self.volt.rig.show_sign)
+        self.assertTrue(self.volt.rig.show_percent)
+        self.assertIn("60%", self.volt.sign_text())
 
     def test_switches_leave_the_menu_open(self):
         self.run_for(2)

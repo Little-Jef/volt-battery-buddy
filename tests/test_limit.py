@@ -120,6 +120,39 @@ class DiagnoseTest(unittest.TestCase):
         self.assertNotIn("SECRET", report)
 
 
+class LenovoTest(unittest.TestCase):
+    def setUp(self):
+        self.power = Path(tempfile.mkdtemp())
+        self.saved = self.power / "choice"
+        bat = self.power / "BAT0"
+        bat.mkdir()
+        (bat / "type").write_text("Battery")
+        (bat / "charge_types").write_text("Fast Standard [Long_Life]")
+        for patch in (mock.patch.object(limit, "POWER", self.power),
+                      mock.patch.object(limit, "SAVED", self.saved),
+                      mock.patch.object(limit, "SUPPORTED_MODEL", "some other laptop")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_command(self, word, uid=0):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["battery_limit.py", word]), \
+                mock.patch("os.geteuid", return_value=uid), contextlib.redirect_stdout(out):
+            limit.main()
+        return out.getvalue()
+
+    def test_long_life_and_standard_modes(self):
+        bat = self.power / "BAT0"
+        self.assertEqual((limit.method(), limit.options()), ("lenovo", ("100", "80")))
+        self.assertIn("Charge limit: 80%", self.run_command("80"))
+        self.assertEqual((bat / "charge_types").read_text(), "Long_Life")
+        self.assertIn("Charge limit: 100% (no limit)", self.run_command("100"))
+        self.assertIn("Standard", (bat / "charge_types").read_text())
+
+    def test_status_is_readable_without_admin_rights(self):
+        self.assertIn("80%", self.run_command("status", uid=1000))
+
+
 class StandardTest(unittest.TestCase):
     """Laptops with Linux's own charge limit files, made up in a temporary folder."""
 
