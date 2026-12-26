@@ -203,6 +203,10 @@ distribution.
 
 The tests never touch a real battery or firmware.
 
+## Made with AI help
+
+Volt was built with help from Claude, an AI coding assistant. Commits it helped with are credited in the history.
+
 ## License
 
 [MIT](LICENSE). Use it, change it and share it, as long as you keep the copyright notice.
