@@ -146,6 +146,40 @@ class VoltTest(unittest.TestCase):
         self.volt.desktop.front = base._replace(**changes)
         return self.volt.desktop.front
 
+    def test_effects_on_a_still_volt_dont_redraw_him(self):
+        rig = Rig()
+        rig.clock = 4 * math.pi / 2.2  # between breaths, when both ways of drawing should match
+        rig.value.update(plug=1.0, glow=1.0)
+        rig.page = rig.next_page = ("60%", "Charging", 60, "")
+
+        def picture():
+            image = QImage(290, 290, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.white)
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(145, 240)
+            rig.paint(painter)
+            painter.end()
+            return image
+
+        for outfit, surge, hacking in ((None, 1.0, False), ("santa", 0.5, False),
+                                       ("hacker", 0.0, True), ("hacker", 1.0, True)):
+            with self.subTest(outfit=outfit, surge=surge, hacking=hacking):
+                rig.wear(outfit)
+                rig.surge, rig.hacking = surge, hacking
+                self.assertTrue(rig.busy())  # still smooth
+                picture()
+                with mock.patch.object(rig, "paint_volt", side_effect=AssertionError("redrawn")):
+                    saved = picture()
+                with mock.patch.object(rig, "body_moving", return_value=True):
+                    fresh = picture()
+                a, b = (i.constBits().asstring(i.sizeInBytes()) for i in (saved, fresh))
+                different = sum(abs(x - y) > 48 for x, y in zip(a, b))
+                self.assertLess(different, 60)
+                rig.surge, rig.hacking = 0.0, False
+                with mock.patch.object(rig, "body_moving", return_value=True):
+                    self.assertNotEqual(picture(), fresh)  # the effect does show
+
     def land_on_window(self):
         w = self.window()
         self.run_for(6)

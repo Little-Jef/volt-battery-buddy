@@ -132,8 +132,7 @@ class Rig:
         self.page = self.next_page = ("", "", 0, "")  # big text, small text, battery percent, icon
         self.flip = 1.0
         self.moving = False
-        self.pictures = None  # body and sign, kept while he's standing still
-        self.pictures_of = None
+        self.pictures = {}    # parts of him, and how they looked, kept while he's standing still
         self.wings = {}       # wing pictures by pose, since the same poses come round again
         self.sign, self.sign_of = None, None
         self.outfit = None    # see outfits.py
@@ -160,15 +159,16 @@ class Rig:
 
     def wear(self, outfit):
         self.outfit = outfit
-        self.pictures_of = self.sign_of = None
+        self.pictures.clear()
+        self.sign_of = None
 
     def listen(self, headphones):
         self.headphones = headphones
-        self.pictures_of = None
+        self.pictures.clear()
 
     def resize(self, scale):
         self.scale = scale
-        self.pictures_of = None
+        self.pictures.clear()
         self.wings.clear()
 
     def show(self, big, small, percent, icon=""):
@@ -262,14 +262,15 @@ class Rig:
 
     def busy(self):
         """Whether anything is moving enough to need smooth drawing."""
-        if self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0 \
-                or self.stride is not None or self.surge > 0 or self.hacking:
-            return True
-        if any(p["kind"] != "zzz" for p in self.particles) or self.value["power"] > 0.1:
-            return True
-        if self.value["pat"] > 0.02 or self.value["fan"] > 0.02:
-            return True
-        return self.moving
+        return (self.surge > 0 or self.hacking or self.body_moving()
+                or any(p["kind"] != "zzz" for p in self.particles))
+
+    def body_moving(self):
+        """Whether Volt himself is moving, so a saved picture of him won't do."""
+        v = self.value
+        return bool(self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0
+                    or self.stride is not None or v["power"] > 0.1 or v["pat"] > 0.02
+                    or v["fan"] > 0.02 or self.dizzy or self.moving)
 
     # --- drawing --------------------------------------------------------
     def paint(self, p):
@@ -278,7 +279,7 @@ class Rig:
         breath = math.sin(self.clock * (1.3 if self.asleep else 2.2))
         self.paint_aura(p, v)
         self.paint_particles(p, behind=True)
-        if self.busy() or self.dizzy:
+        if self.body_moving():
             self.paint_volt(p, v, breath)
         else:
             self.paint_still(p, v, breath)
@@ -292,22 +293,14 @@ class Rig:
                 and not self.particles)
 
     def paint_still(self, p, v, breath):
-        """Standing still, he only breathes, so stretch a saved picture instead of redrawing."""
-        looks = (self.page, self.outfit, self.asleep, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
+        """Standing still, he only breathes, so stretch a saved picture instead of redrawing.
+
+        Power from the charger and code on his glasses are drawn live, around the saved parts.
+        """
+        surging = self.surge > 0 and v["plug"] >= 0.04
+        glasses = self.hacking and self.outfit == "hacker"
+        looks = (self.outfit, self.asleep, round(self.gaze.x(), 1), round(self.gaze.y(), 1),
                  *(round(x, 1 if still > 1 else 2) for x, still in zip(v.values(), STILL.values())))
-        if looks != self.pictures_of:
-            self.pictures_of, self.pictures = looks, []
-            for part in ("body", "sign"):
-                sharp = max(self.scale, 1)
-                picture = QPixmap(math.ceil(CANVAS * sharp), math.ceil(CANVAS * sharp))
-                picture.setDevicePixelRatio(sharp)
-                picture.fill(Qt.GlobalColor.transparent)
-                painter = QPainter(picture)
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                painter.translate(ANCHOR)
-                self.paint_volt(painter, v, 0, part)
-                painter.end()
-                self.pictures.append(picture)
         stretch = breath * (0.022 if self.asleep else 0.010)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.save()
@@ -315,12 +308,53 @@ class Rig:
         p.translate(0, toes)
         p.scale(1 - stretch * 0.62, 1 + stretch)
         p.translate(0, -toes)
-        p.drawPixmap(-ANCHOR, self.pictures[0])
+        if surging:
+            p.drawPixmap(-ANCHOR, self.picture("cable", looks, v))
+            p.save()
+            self.stand(p, v, 0)
+            self.paint_pulses(p, *self.cable(v))
+            p.restore()
+        p.drawPixmap(-ANCHOR, self.picture("body", (surging, glasses, *looks), v,
+                                           without=("cable",) * surging + ("glasses",) * glasses))
+        if self.surge > 0 or glasses:
+            p.save()
+            self.stand(p, v, 0)
+            if self.surge > 0 and self.outfit not in outfits.HOODED:
+                self.brighten_bolt(p, v)
+            if glasses:
+                self.to_head(p, v, 0)
+                outfits.draw_headwear(p, self.outfit, v, self.clock, self.hacking)
+            p.restore()
         p.restore()
-        p.drawPixmap(-ANCHOR, self.pictures[1])
+        p.drawPixmap(-ANCHOR, self.picture("sign", (self.page, *looks), v))
+        if self.shimmering():
+            p.save()
+            self.stand(p, v, 0)
+            p.save()
+            self.to_sign(p, v, 0)
+            self.paint_shimmer(p)
+            p.restore()
+            self.paint_hands(p, self.hands(v, 0))  # they hold the sign from the front
+            p.restore()
 
-    def paint_volt(self, p, v, breath, part="all"):
-        p.save()
+    def picture(self, part, looks, v, without=()):
+        """A saved picture of part of him, drawn again only if it would look different."""
+        before, picture = self.pictures.get(part, (None, None))
+        if before != looks:
+            sharp = max(self.scale, 1)
+            picture = QPixmap(math.ceil(CANVAS * sharp), math.ceil(CANVAS * sharp))
+            picture.setDevicePixelRatio(sharp)
+            picture.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(picture)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(ANCHOR)
+            self.paint_volt(painter, v, 0, part, without)
+            painter.end()
+            self.pictures[part] = looks, picture
+        return picture
+
+    def stand(self, p, v, breath):
+        """Move the painter to match how his whole body is leaning, hopping and squashing."""
         if self.shake > 0:
             p.translate(3 * math.sin(self.clock * 90), 1.5 * math.cos(self.clock * 77))
         p.translate(0, -v["hop"])
@@ -332,12 +366,7 @@ class Rig:
         width = math.cos(math.tau * self.whirl)  # narrows and widens as he spins round
         p.scale((1 - squash * 0.62) * math.copysign(max(abs(width), 0.12), 1), 1 + squash)
 
-        if part != "sign":
-            self.paint_cable(p, v)
-            for side in (-1, 1):
-                self.paint_wing(p, v, side)
-            self.paint_feet(p, v)
-            self.paint_body(p, v)
+    def hands(self, v, breath):
         sway = math.radians(v["swing"])
         hands = [QPointF(s * 46 + math.sin(sway) * 8, -121 + s * math.sin(sway) * 40 - breath * 0.8)
                  for s in (-1, 1)]
@@ -351,6 +380,31 @@ class Rig:
         if v["away"] > 0.01:
             for side, hand in zip((-1, 1), hands):
                 hand += (QPointF(side * 47, -DIP - 3) - hand) * clamp(v["away"], 0, 1)
+        return hands
+
+    @staticmethod
+    def paint_hands(p, hands):
+        for hand in hands:
+            p.setPen(QPen(DEEP, 1.5))
+            p.setBrush(PURPLE)
+            p.drawEllipse(hand, 6, 6)
+
+    def paint_volt(self, p, v, breath, part="all", without=()):
+        """Draw all of him, or only his "cable", "body" or "sign"."""
+        p.save()
+        self.stand(p, v, breath)
+        if part == "cable":
+            self.paint_cable(p, v, pulses=False)
+            p.restore()
+            return
+        if part != "sign":
+            if "cable" not in without:
+                self.paint_cable(p, v)
+            for side in (-1, 1):
+                self.paint_wing(p, v, side)
+            self.paint_feet(p, v)
+            self.paint_body(p, v, part)
+        hands = self.hands(v, breath)
         for side, hand in zip((-1, 1), hands if part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
             bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
@@ -362,13 +416,10 @@ class Rig:
             p.setPen(round_pen(sleeve, 7))
             p.drawPath(arm)
         if part != "sign":
-            self.paint_head(p, v, breath)
+            self.paint_head(p, v, breath, without)
         if part != "body":
-            self.paint_sign(p, v, breath)
-            for hand in hands:
-                p.setPen(QPen(DEEP, 1.5))
-                p.setBrush(PURPLE)
-                p.drawEllipse(hand, 6, 6)
+            self.paint_sign(p, v, breath, part)
+            self.paint_hands(p, hands)
         p.restore()
 
     def paint_aura(self, p, v):
@@ -388,13 +439,20 @@ class Rig:
         p.drawPixmap(QPointF(-100, MIDDLE - v["hop"] - 100), self.aura)
         p.setOpacity(1)
 
-    def paint_cable(self, p, v):
+    @staticmethod
+    def cable(v):
+        """The cable's path, and where its plug is."""
+        reach = v["plug"]
+        end = QPointF(-120 + 95 * reach, 10 - 36 * min(reach, 1.1))
+        path = QPainterPath(QPointF(-138, 2))
+        path.cubicTo(QPointF(-105, 6), QPointF(end.x() - 34, 8), end)
+        return path, end
+
+    def paint_cable(self, p, v, pulses=True):
         reach = v["plug"]
         if reach < 0.04:
             return
-        end = QPointF(-120 + 95 * reach, 10 - 36 * min(reach, 1.1))
-        cable = QPainterPath(QPointF(-138, 2))
-        cable.cubicTo(QPointF(-105, 6), QPointF(end.x() - 34, 8), end)
+        cable, end = self.cable(v)
         p.setBrush(Qt.BrushStyle.NoBrush)
         for color, width in ((DARK, 7), (QColor("#565a73"), 4)):
             fade = QLinearGradient(-138, 0, -70, 0)
@@ -402,12 +460,23 @@ class Rig:
             fade.setColorAt(1, faded(color, min(reach * 2, 1)))
             p.setPen(QPen(QBrush(fade), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawPath(cable)
+        if pulses and self.surge > 0:
+            self.paint_pulses(p, cable, end)
+        else:
+            self.paint_plug(p, end)
+
+    def paint_pulses(self, p, cable, end):
+        """Power travelling along the cable and into the plug."""
         p.setPen(NO_PEN)
-        if self.surge > 0:  # pulses of power travelling along the cable
-            for i in range(3):
-                t = (self.clock * 0.9 + i / 3) % 1
-                p.setBrush(faded(YELLOW, math.sin(math.pi * t) * self.surge))
-                p.drawEllipse(cable.pointAtPercent(t), 3.2, 3.2)
+        for i in range(3):
+            t = (self.clock * 0.9 + i / 3) % 1
+            p.setBrush(faded(YELLOW, math.sin(math.pi * t) * self.surge))
+            p.drawEllipse(cable.pointAtPercent(t), 3.2, 3.2)
+        self.paint_plug(p, end)
+
+    @staticmethod
+    def paint_plug(p, end):
+        p.setPen(NO_PEN)
         p.setBrush(QColor("#d5d8e6"))
         p.drawRoundedRect(QRectF(end.x() - 13, end.y() - 6, 15, 12), 3, 3)
 
@@ -496,7 +565,7 @@ class Rig:
             p.drawEllipse(QPointF(0, 0), 8, 5)
             p.restore()
 
-    def paint_body(self, p, v):
+    def paint_body(self, p, v, part="all"):
         if self.outfit in outfits.HOODED:
             outfits.draw_clothes(p, self.outfit, v)
             return
@@ -508,20 +577,40 @@ class Rig:
         p.drawEllipse(QPointF(0, -32), 28, 28)
         p.setBrush(QColor("#dcc8ff"))
         p.drawEllipse(QPointF(v["turn"] * 4, -27), 18, 19)
-        bolt = QPolygonF([QPointF(x + v["turn"] * 4, y - 27) for x, y in
-                          ((3, -12), (-7, 2), (-1, 2), (-3, 12), (7, -3), (1, -3))])
+        bolt = self.bolt(v)
         p.setBrush(faded(DEEP, 0.55))
         p.drawPolygon(bolt)
         if v["glow"] > 0.03:
             p.setPen(QPen(faded(ORANGE, v["glow"]), 1.5))
-            p.setBrush(faded(YELLOW, v["glow"] * (0.8 + 0.2 * self.surge)))
+            p.setBrush(faded(YELLOW, v["glow"] * 0.8))
             p.drawPolygon(bolt)
+            if part == "all" and self.surge > 0:
+                self.brighten_bolt(p, v)
 
-    def paint_head(self, p, v, breath):
-        p.save()
+    @staticmethod
+    def bolt(v):
+        return QPolygonF([QPointF(x + v["turn"] * 4, y - 27) for x, y in
+                          ((3, -12), (-7, 2), (-1, 2), (-3, 12), (7, -3), (1, -3))])
+
+    def brighten_bolt(self, p, v):
+        """The bolt on his belly shines brighter as power comes in."""
+        if v["glow"] > 0.03:
+            glow = min(v["glow"], 1)
+            p.setPen(QPen(faded(ORANGE, glow), 1.5))
+            # On top of the bolt's usual 80%, this adds up to a full glow at the peak.
+            p.setBrush(faded(YELLOW, 0.2 * glow * self.surge / (1 - 0.8 * glow)))
+            p.drawPolygon(self.bolt(v))
+
+    @staticmethod
+    def to_head(p, v, breath):
+        """Move the painter to the middle of his head."""
         p.translate(v["turn"] * 3, -52 - v["nod"] - breath)
         p.rotate(v["tilt"])
-        p.translate(0, -18)  # the origin is now the middle of the head
+        p.translate(0, -18)
+
+    def paint_head(self, p, v, breath, without=()):
+        p.save()
+        self.to_head(p, v, breath)
         for side, lag in ((-1, v["ear_l"]), (1, v["ear_r"])):
             p.save()
             p.translate(side * 21 + v["turn"] * 2, -17)
@@ -567,7 +656,8 @@ class Rig:
         p.restore()
         if self.headphones:
             outfits.draw_headphones(p, self.outfit, v)
-        outfits.draw_headwear(p, self.outfit, v, self.clock, self.hacking)
+        if "glasses" not in without:
+            outfits.draw_headwear(p, self.outfit, v, self.clock, self.hacking)
         p.restore()
 
     def paint_eye(self, p, v, side, amount):
@@ -639,11 +729,9 @@ class Rig:
             p.setBrush(WHITE)
             p.drawPolygon(QPolygonF([QPointF(-5, y), QPointF(-1.5, y + 0.8), QPointF(-3.2, y + 5)]))
 
-    def paint_sign(self, p, v, breath):
+    def to_sign(self, p, v, breath):
+        """Move the painter to the middle of his sign."""
         out = 1 - clamp(v["away"], 0, 1)
-        if out < 0.03:
-            return
-        p.save()
         p.translate(0, 80 * (1 - out))
         p.setOpacity(p.opacity() * min(out * 2, 1))
         p.translate(math.sin(math.radians(v["swing"])) * 8, -121 - breath * 0.8)
@@ -654,6 +742,12 @@ class Rig:
             p.scale(1, max(abs(math.cos(math.tau * 1.5 * self.toss)), 0.05))  # like a coin
         p.rotate(180 * v["hang"])
         p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
+
+    def paint_sign(self, p, v, breath, part="all"):
+        if v["away"] > 0.97:
+            return
+        p.save()
+        self.to_sign(p, v, breath)
         if self.sign_of != self.page:
             self.sign_of = self.page
             self.sign = QPixmap(256, 120)  # double size, so it stays sharp when tilted
@@ -666,13 +760,21 @@ class Rig:
             painter.end()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.drawPixmap(QPointF(-64, -30), self.sign)
-        big, small, percent, icon = self.page
-        if small and not icon and self.surge > 0 and percent < 100:
-            x = -50 + (self.clock * 45) % max(percent, 6)  # shimmers along the bar
-            p.setPen(NO_PEN)
-            p.setBrush(faded(WHITE, 0.75 * self.surge))
-            p.drawEllipse(QPointF(x, 20.5), 3, 2)
+        if part == "all" and self.shimmering():
+            self.paint_shimmer(p)
         p.restore()
+
+    def shimmering(self):
+        _big, small, percent, icon = self.page
+        return bool(small and not icon and self.surge > 0 and percent < 100
+                    and self.value["away"] <= 0.97)
+
+    def paint_shimmer(self, p):
+        """A gleam that runs along the battery bar while power comes in."""
+        x = -50 + (self.clock * 45) % max(self.page[2], 6)
+        p.setPen(NO_PEN)
+        p.setBrush(faded(WHITE, 0.75 * self.surge))
+        p.drawEllipse(QPointF(x, 20.5), 3, 2)
 
     def draw_sign(self, p):
         terminal = self.outfit == "hacker"
