@@ -1890,6 +1890,8 @@ class Buddy(QWidget):
             pages.append(f"{battery.format_hours(hours)} {tail}")
         if battery.goal(self.settings.get("limit")):
             pages.append(f"Limit {self.settings['limit']}%")
+        elif self.settings.get("limit") == "long_life":
+            pages.append("Long Life mode")
         if self.settings.get("show_percent", True):
             pages = [(f"{info['percent']}%", page, "") for page in pages]
         else:

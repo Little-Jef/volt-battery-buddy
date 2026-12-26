@@ -93,7 +93,11 @@ def battery_line():
     parts = [f"{info['percent']}%", battery.describe(info, limit).lower()]
     if info["health"]:
         parts.append(f"health {info['health']}%")
-    if battery.goal(limit):
+    if limit == "long_life":
+        parts.append("Long Life charge mode")
+    elif limit == "standard":
+        parts.append("Standard charge mode")
+    elif battery.goal(limit):
         parts.append(f"limit {limit}%")
     return "Battery: " + ", ".join(parts)
 

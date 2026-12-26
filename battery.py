@@ -93,6 +93,8 @@ def time_left(info, limit):
     """(what we're counting towards, hours). On the charger that's the charge limit."""
     if not info["plugged"]:
         return "left", info["hours"]
+    if limit == "long_life":
+        return "to firmware limit", None
     end = goal(limit) or 100
     name = "to full" if end == 100 else f"to {end}%"
     if info["hours"] is None or info["percent"] >= end:

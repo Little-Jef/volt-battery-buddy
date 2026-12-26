@@ -141,16 +141,34 @@ class LenovoTest(unittest.TestCase):
             limit.main()
         return out.getvalue()
 
-    def test_long_life_and_standard_modes(self):
+    def test_long_life_mode_is_not_reported_as_a_percentage(self):
         bat = self.power / "BAT0"
-        self.assertEqual((limit.method(), limit.options()), ("lenovo", ("100", "80")))
-        self.assertIn("Charge limit: 80%", self.run_command("80"))
+        self.assertEqual((limit.method(), limit.options()),
+                         ("lenovo", ("standard", "long_life")))
+        out = self.run_command("long_life")
+        self.assertIn("Charge mode: long_life", out)
+        self.assertNotIn("80%", out)
         self.assertEqual((bat / "charge_types").read_text(), "Long_Life")
-        self.assertIn("Charge limit: 100% (no limit)", self.run_command("100"))
+        (bat / "charge_types").write_text("Fast Standard [Long_Life]")
+        self.assertIn("Charge mode: standard", self.run_command("standard"))
         self.assertIn("Standard", (bat / "charge_types").read_text())
 
     def test_status_is_readable_without_admin_rights(self):
-        self.assertIn("80%", self.run_command("status", uid=1000))
+        self.assertIn("Charge mode: long_life", self.run_command("status", uid=1000))
+
+    def test_only_offers_modes_the_battery_supports(self):
+        bat = self.power / "BAT0"
+        (bat / "charge_types").write_text("[Standard]")
+        self.assertEqual(limit.options(), ("standard",))
+        with self.assertRaises(SystemExit):
+            self.run_command("long_life")
+
+    def test_reports_unknown_active_mode_without_claiming_a_limit(self):
+        bat = self.power / "BAT0"
+        (bat / "charge_types").write_text("[Fast] Standard Long_Life")
+        out = self.run_command("status")
+        self.assertIn("Charge mode: fast", out)
+        self.assertNotIn("100%", out)
 
 
 class StandardTest(unittest.TestCase):

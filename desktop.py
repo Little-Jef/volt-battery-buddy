@@ -103,6 +103,7 @@ class Desktop:
                                 integer, integer, c.POINTER(_Rect), integer, integer, integer)
         self._send = _function(x11, "XSendEvent", integer, ptr, ulong, integer, c.c_long,
                                c.POINTER(_Message))
+        self._power_capable = _function(xext, "DPMSCapable", integer, ptr)
         self._power_on = _function(xext, "DPMSEnable", integer, ptr)
         self._power_level = _function(xext, "DPMSForceLevel", integer, ptr, c.c_ushort)
         self._power = _function(xext, "DPMSInfo", integer, ptr, c.POINTER(c.c_ushort),
@@ -193,11 +194,13 @@ class Desktop:
 
     def turn_screen_off(self):
         """Until you touch the mouse or keyboard. False if this desktop won't let him."""
-        if not self.has_power:
+        if not self.has_power or not self._power_capable(self.display):
             return False
-        self._power_on(self.display)
+        if not self._power_on(self.display):
+            return False
         self._sync(self.display, 0)
-        self._power_level(self.display, 3)
+        if not self._power_level(self.display, 3):
+            return False
         self._sync(self.display, 0)
         return True
 

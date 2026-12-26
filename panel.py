@@ -21,7 +21,8 @@ HERE = Path(__file__).resolve().parent
 INSTALLED = Path("/usr/local/lib/volt/battery_limit.py")  # the startup service's own copy
 AUTOSTART = Path.home() / ".config/autostart/battery-buddy.desktop"
 MARGIN = 24  # room around the panel for the pop to overshoot into
-LIMIT_NAMES = {"100": "100%", "80": "80%", "70": "70%", "auto": "Auto"}
+LIMIT_NAMES = {"100": "100%", "80": "80%", "70": "70%", "auto": "Auto",
+               "standard": "Standard", "long_life": "Long Life"}
 RANGES = [(6 * 3600, "6h"), (24 * 3600, "24h"), (7 * 86400, "7d"), (None, "Health")]
 SIZES = [("small", "Small"), ("medium", "Medium"), ("large", "Large")]
 ENERGIES = [("calm", "Calm"), ("normal", "Normal"), ("playful", "Playful")]
@@ -456,10 +457,16 @@ class Panel(QWidget):
         box.addWidget(self.story)
 
         limits = [(name, LIMIT_NAMES[name]) for name in battery_limit.options()]
-        heading = QLabel("Stop charging at")
+        lenovo = battery_limit.method() == "lenovo"
+        heading = QLabel("Charge mode" if lenovo else "Stop charging at")
         box.addWidget(heading)
-        self.tip = QLabel("Plugged in a lot? Stopping at 80% helps your battery last longer.",
-                          objectName="dim")
+        if lenovo:
+            tip = ("Long Life uses the laptop's firmware-defined charge cap."
+                   if "long_life" in battery_limit.options()
+                   else "Only the Standard charge mode is available.")
+        else:
+            tip = "Plugged in a lot? Stopping at 80% helps your battery last longer."
+        self.tip = QLabel(tip, objectName="dim")
         box.addWidget(self.tip)
         self.limits = Choice(self, limits, None, self.run_helper)
         self.mode_buttons = self.limits.buttons
@@ -675,7 +682,7 @@ class Panel(QWidget):
         self.job.errorOccurred.connect(self.helper_failed)
         script = str(INSTALLED if INSTALLED.exists() else HERE / "battery_limit.py")
         line = ["pkexec", system_python(), "-I", script, command]
-        if command == "status" and battery_limit.method() == "standard":
+        if command == "status" and battery_limit.method() in ("standard", "lenovo"):
             line = [sys.executable, "-I", str(HERE / "battery_limit.py"), command]
         self.job.start(line[0], line[1:])
 
@@ -696,11 +703,14 @@ class Panel(QWidget):
         self.job = None
         self.set_busy(False)
         found = re.search(r"Charge limit: (\d+|Auto)", out)
-        if code == 0 and found:
-            self.settings["limit"] = found[1].lower()
+        mode = re.search(r"Charge mode: ([A-Za-z_]+)", out)
+        if code == 0 and (found or mode):
+            self.settings["limit"] = found[1].lower() if found else mode[1].lower()
             self.settings["limit_checked"] = time.strftime("%b %d at %H:%M")
             battery.save_settings(self.settings)
             self.show_mode()
+            if mode and self.settings["limit"] not in battery_limit.options():
+                self.note.setText(f"Current firmware charge mode: {mode[1]}.")
             self.refresh_chart()
             if self.info:
                 self.refresh(self.info)
@@ -710,7 +720,7 @@ class Panel(QWidget):
         else:
             last = err.splitlines()[-1] if err else "unknown error"
             self.show_mode(f"Problem: {last}. Press Check now to see the current limit.")
-        self.helper_ended.emit(bool(code == 0 and found))
+        self.helper_ended.emit(bool(code == 0 and (found or mode)))
 
     # --- fresh numbers --------------------------------------------------
     def refresh(self, info):

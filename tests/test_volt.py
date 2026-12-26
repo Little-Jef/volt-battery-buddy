@@ -103,6 +103,26 @@ class PretendSenses(QObject):
         return self.warmth
 
 
+class DPMSTest(unittest.TestCase):
+    def test_screen_off_reports_dpms_failures(self):
+        for extension, capable, enabled, forced, expected in (
+                (False, True, True, True, False),
+                (True, False, True, True, False),
+                (True, True, False, True, False),
+                (True, True, True, False, False),
+                (True, True, True, True, True)):
+            with self.subTest(extension=extension, capable=capable,
+                              enabled=enabled, forced=forced):
+                screen = object.__new__(desktop.Desktop)
+                screen.has_power = extension
+                screen.display = None
+                screen._power_capable = mock.Mock(return_value=capable)
+                screen._power_on = mock.Mock(return_value=enabled)
+                screen._power_level = mock.Mock(return_value=forced)
+                screen._sync = mock.Mock()
+                self.assertEqual(screen.turn_screen_off(), expected)
+
+
 class VoltTest(unittest.TestCase):
     def setUp(self):
         random.seed(1)
@@ -1207,6 +1227,7 @@ class VoltTest(unittest.TestCase):
         info = {"plugged": True, "percent": 60, "hours": 1.0}
         self.assertEqual(battery.time_left(info, "80"), ("to 80%", 0.5))
         self.assertEqual(battery.time_left(info, "100"), ("to full", 1.0))
+        self.assertEqual(battery.time_left(info, "long_life"), ("to firmware limit", None))
         self.assertEqual(battery.time_left(info | {"percent": 80}, "80"), ("to 80%", None))
         self.assertEqual(battery.time_left(info | {"plugged": False}, "80"), ("left", 1.0))
 

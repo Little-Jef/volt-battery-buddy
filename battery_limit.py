@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Set the battery charge limit.
 
-Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto | restore | diagnose
+Usage:  sudo python3 battery_limit.py status | 100 | 80 | 70 | auto | standard | long_life
+        sudo python3 battery_limit.py restore | diagnose
 
 Two ways of doing it, picked automatically:
 
@@ -61,45 +62,53 @@ def method():
 
 
 def options():
+    how = method()
+    if how == "lenovo":
+        available = []
+        for battery in batteries():
+            modes = lenovo_modes(battery)
+            if modes:
+                available.append(modes)
+        return tuple(mode for mode in ("standard", "long_life")
+                     if available and all(mode in modes for modes in available))
     return {"dynabook": ("100", "80", "70", "auto"),
-            "standard": ("100", "80", "70"),
-            "lenovo": ("100", "80")}.get(method(), ())
+            "standard": ("100", "80", "70")}.get(how, ())
 
 
 def lenovo_modes(battery):
     """Modes supported by Lenovo's Linux charge_types battery attribute."""
     text = read_text(battery / "charge_types")
     modes = set(re.findall(r"[A-Za-z_]+", text))
-    return modes if "Standard" in modes or "Long_Life" in modes else set()
+    return {mode.lower() for mode in ("Standard", "Long_Life") if mode in modes}
 
 
-def lenovo_limit():
+def lenovo_current_mode():
     for battery in batteries():
         text = read_text(battery / "charge_types")
         if not text:
             continue
         active = re.findall(r"\[([A-Za-z_]+)\]", text)
         if active:
-            return 80 if "Long_Life" in active else 100
-        if text.strip() == "Long_Life":
-            return 80
-        if "Standard" in re.findall(r"[A-Za-z_]+", text):
-            return 100
+            return active[0].lower()
+        if text.strip() in ("Standard", "Long_Life", "Fast", "Adaptive", "Custom", "Trickle"):
+            return text.strip().lower()
     return None
 
 
-def set_lenovo(limit):
-    mode = "Long_Life" if limit == 80 else "Standard"
-    for battery in batteries():
-        if not lenovo_modes(battery):
-            continue
+def set_lenovo(mode):
+    targets = [(battery, lenovo_modes(battery)) for battery in batteries()
+               if lenovo_modes(battery)]
+    if not targets or any(mode not in modes for _battery, modes in targets):
+        sys.exit(f"This laptop doesn't have the {mode} charge mode.")
+    name = {"standard": "Standard", "long_life": "Long_Life"}[mode]
+    for battery, _modes in targets:
         try:
-            (battery / "charge_types").write_text(mode)
+            (battery / "charge_types").write_text(name)
         except OSError as error:
-            sys.exit(f"This laptop refused a {limit}% limit ({error.strerror}).")
-    now = lenovo_limit()
-    if now != limit:
-        sys.exit(f"The laptop chose {now}% instead of {limit}%.")
+            sys.exit(f"This laptop refused the {name} charge mode ({error.strerror}).")
+    now = lenovo_current_mode()
+    if now != mode:
+        sys.exit(f"The laptop chose {now or 'an unknown'} charge mode instead of {name}.")
 
 
 # --- the standard Linux way --------------------------------------------------
@@ -165,8 +174,8 @@ def saved_choice():
         choice = SAVED.read_text().strip()
     except OSError:
         sys.exit("No saved limit to restore.")
-    if choice not in MODES:
-        sys.exit(f"{SAVED} should hold 100, 80, 70 or auto.")
+    if choice not in MODES and choice not in ("standard", "long_life"):
+        sys.exit(f"{SAVED} holds an unsupported charge setting: {choice}.")
     return choice
 
 
@@ -213,7 +222,8 @@ def diagnose_main():
 
 def main():
     command = sys.argv[1].lower().rstrip("%") if len(sys.argv) == 2 else ""
-    if command not in ("status", "restore", "diagnose") and command not in MODES:
+    if command not in ("status", "restore", "diagnose", "standard", "long_life") \
+            and command not in MODES:
         sys.exit(__doc__)
     if command == "diagnose":
         diagnose()
@@ -236,7 +246,7 @@ def main():
         limit = use_dynabook(command, restoring)
     if command != "status" and not restoring and SAVED.exists():
         SAVED.write_text(command + "\n")
-    print("Charge limit:", limit)
+    print("Charge mode:" if how == "lenovo" else "Charge limit:", limit)
     for battery in batteries()[:1]:
         print("Battery:     ", read_text(battery / "capacity") + "%,", read_text(battery / "status"))
 
@@ -252,11 +262,10 @@ def use_standard(command, restoring):
 
 def use_lenovo(command, restoring):
     if restoring:
-        print(f"Before:       {lenovo_limit()}%")
+        print(f"Before:       {lenovo_current_mode()}")
     if command != "status":
-        set_lenovo(int(command))
-    now = lenovo_limit()
-    return "unknown" if now is None else "100% (no limit)" if now == 100 else f"{now}%"
+        set_lenovo(command)
+    return lenovo_current_mode() or "unknown"
 
 
 def use_dynabook(command, restoring):

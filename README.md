@@ -44,7 +44,7 @@ On Wayland he runs through XWayland, which most desktops include. There he can't
 |---|---|---|
 | Dynabook Portege X40-K | The laptop's own firmware setting | Tested, works |
 | Laptops with a `charge_control_end_threshold` file (many ThinkPad, ASUS, Dell, Framework, LG, Samsung and System76 models) | The standard Linux way | **Experimental:** not tried on a real one yet |
-| Lenovo laptops with writable `charge_types` modes | `Long_Life` for 80%, `Standard` for 100% | Experimental |
+| Lenovo laptops with writable `charge_types` modes | `Long_Life` firmware-defined cap or `Standard` | Experimental |
 | Others | | Volt works, without the limit |
 
 To see if yours has the standard file:
