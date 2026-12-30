@@ -151,11 +151,27 @@ class BatteryTest(VoltCase):
         folder = Path(tempfile.mkdtemp())
         with mock.patch.object(settings, "HERE", folder), \
                 mock.patch.object(settings.sysconfig, "get_path", return_value=str(folder / "bin")), \
-                mock.patch.object(sys, "argv", [str(folder / "bin/volt-battery-buddy")]):
-            launcher = folder / "bin/volt-battery-buddy"
+                mock.patch.object(sys, "argv", [str(folder / "bin/volt-desktop-buddy")]):
+            launcher = folder / "bin/volt-desktop-buddy"
             launcher.parent.mkdir()
             launcher.touch()
             self.assertEqual(settings.launcher(), launcher)
+
+    def test_an_old_login_entry_is_repaired_but_a_good_one_is_left_alone(self):
+        here = settings.launcher()
+        other = settings.AUTOSTART.with_name("another copy")
+        other.touch()
+        for name, command, old in (("Battery Buddy", here, True),
+                                   ("Volt Desktop Buddy", "/gone/start.sh", True),
+                                   ("Volt Desktop Buddy", other, False)):
+            with self.subTest(name=name, command=command):
+                settings.AUTOSTART.write_text(f'[Desktop Entry]\nName={name}\nExec="{command}"\n')
+                self.assertEqual(settings.login_entry_is_old(), old)
+                self.volt.dashboard.settings_page()
+                self.assertIn(f'Exec="{here if old else command}"', settings.AUTOSTART.read_text())
+                self.assertIn("Name=Volt Desktop Buddy", settings.AUTOSTART.read_text())
+        settings.AUTOSTART.unlink()
+        self.assertFalse(settings.login_entry_is_old())  # it's off, and stays off
 
     def test_the_admin_helper_never_runs_a_virtual_environments_python(self):
         with mock.patch.object(sys, "executable", "/home/someone/venv/bin/python3"):

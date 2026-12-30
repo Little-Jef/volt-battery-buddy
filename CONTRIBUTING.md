@@ -3,17 +3,17 @@
 Thanks for wanting to help! You don't need to write code to make a difference.
 
 - **[Tell us how he does on your laptop](#tell-us-how-he-does-on-your-laptop).** The most useful thing you can do.
-- **[Report a bug or suggest something](https://github.com/Little-Jef/volt-battery-buddy/issues/new/choose).** Pick the form that fits.
+- **[Report a bug or suggest something](https://github.com/Little-Jef/volt-desktop-buddy/issues/new/choose).** Pick the form that fits.
 - **[Change the code](#change-the-code).** Start with [a new outfit](#a-new-outfit) or [a new trick](#a-new-trick).
 
 ## Tell us how he does on your laptop
 
-Volt was made on one laptop, so every other model and desktop is a guess until someone tries it. [Fill in a laptop report](https://github.com/Little-Jef/volt-battery-buddy/issues/new?template=laptop-report.yml), even if everything worked.
+Volt was made on one laptop, so every other model and desktop is a guess until someone tries it. [Fill in a laptop report](https://github.com/Little-Jef/volt-desktop-buddy/issues/new?template=laptop-report.yml), even if everything worked.
 
 The form asks for Volt's diagnostics, which only read information and change nothing:
 
 ```sh
-volt-battery-diagnose                                        # if you installed the .deb or used pipx
+volt-diagnose                                        # if you installed the .deb or used pipx
 python3 ~/.local/share/volt/battery_limit.py diagnose        # if you used install.sh
 python3 src/volt_buddy/power/battery_limit.py diagnose       # from a checkout
 ```
@@ -34,7 +34,7 @@ sudo dnf install python3-pyqt6 libXScrnSaver   # Fedora
 sudo pacman -Syu python-pyqt6 libxss       # Arch
 ```
 
-[Fork the project](https://github.com/Little-Jef/volt-battery-buddy/fork), clone your fork, and start Volt from it. Quit any other copy of him first, as only one can run at a time.
+[Fork the project](https://github.com/Little-Jef/volt-desktop-buddy/fork), clone your fork, and start Volt from it. Quit any other copy of him first, as only one can run at a time.
 
 ```sh
 sh start.sh
@@ -96,11 +96,11 @@ python3 docs/make_pictures.py           # redraw the pictures in the docs (needs
 python3 docs/make_pictures.py windows   # only the dashboard and menu
 python3 docs/make_icon.py               # redraw his icon
 sh packaging/make_deb.sh                # build the .deb into dist/
-sh packaging/make_release.sh 2.2.0      # pack a whole release into dist/
+sh packaging/make_release.sh 3.0.0      # pack a whole release into dist/
 ./volt say "Hello there"                # the volt command, from a checkout
 ```
 
-You can also install a checkout as a Python package with [pipx](https://pipx.pypa.io): `pipx install .`, then run `volt-battery-buddy`. This doesn't add him to your applications menu, and system libraries such as libXss and libxcb-cursor have to come from your distribution.
+You can also install a checkout as a Python package with [pipx](https://pipx.pypa.io): `pipx install .`, then run `volt-desktop-buddy`. This doesn't add him to your applications menu, and system libraries such as libXss and libxcb-cursor have to come from your distribution.
 
 ## What to keep in mind
 

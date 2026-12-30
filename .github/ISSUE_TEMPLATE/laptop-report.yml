@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: Volt's version, and how you installed him
-      placeholder: 2.2.0, from the .deb
+      placeholder: 3.0.0, from the .deb
     validations:
       required: true
   - type: textarea
@@ -25,7 +25,7 @@ body:
       label: Diagnostics
       description: |
         Paste what this prints. It only reads information, and leaves out serial numbers and your name.
-        - Installed the .deb or used pipx: `volt-battery-diagnose`
+        - Installed the .deb or used pipx: `volt-diagnose` (`volt-battery-diagnose` before version 3)
         - Used install.sh: `python3 ~/.local/share/volt/battery_limit.py diagnose`
       render: text
     validations:

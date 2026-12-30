@@ -3,8 +3,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "volt-battery-buddy"
-version = "2.2.0"
+name = "volt-desktop-buddy"
+version = "3.0.0"
 description = "A friendly desktop companion for Linux"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,8 +13,8 @@ dependencies = ["PyQt6"]
 
 [project.scripts]
 volt = "volt_buddy.remote:main"
-volt-battery-buddy = "volt_buddy.buddy:main"
-volt-battery-diagnose = "volt_buddy.power.battery_limit:diagnose_main"
+volt-desktop-buddy = "volt_buddy.buddy:main"
+volt-diagnose = "volt_buddy.power.battery_limit:diagnose_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -25,8 +25,8 @@ volt_buddy = ["volt.png"]
 [tool.setuptools.data-files]
 "share/applications" = ["packaging/volt.desktop"]
 "share/icons/hicolor/512x512/apps" = ["src/volt_buddy/volt.png"]
-"share/volt-battery-buddy" = ["install_service.sh", "volt-charge-limit.service"]
-"share/volt-battery-buddy/src/volt_buddy/power" = ["src/volt_buddy/power/battery_limit.py"]
+"share/volt-desktop-buddy" = ["install_service.sh", "volt-charge-limit.service"]
+"share/volt-desktop-buddy/src/volt_buddy/power" = ["src/volt_buddy/power/battery_limit.py"]
 
 [tool.ruff]
 line-length = 110

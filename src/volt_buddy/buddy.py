@@ -512,7 +512,7 @@ def use_x11():
 def main():
     use_x11()
     app = QApplication(sys.argv)
-    app.setApplicationName("battery-buddy")
+    app.setApplicationName("volt-desktop-buddy")
     app.setQuitOnLastWindowClosed(False)
     battery.DATA.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(battery.DATA / "buddy.lock"))
