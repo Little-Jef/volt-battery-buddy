@@ -9,6 +9,6 @@ mkdir -p dist
 git archive --format=tar.gz --prefix="volt-$1/" -o "dist/volt-$1.tar.gz" HEAD
 sh packaging/make_deb.sh
 cd dist
-for file in "volt-$1.tar.gz" "volt-battery-buddy_$1_all.deb"; do
+for file in "volt-$1.tar.gz" "volt-desktop-buddy_$1_all.deb"; do
     sha256sum "$file" | tee "$file.sha256"
 done

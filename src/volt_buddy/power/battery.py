@@ -10,7 +10,7 @@ from pathlib import Path
 from volt_buddy.power import battery_limit
 from volt_buddy.power.battery_limit import read_text
 
-DATA = Path.home() / ".local/share/battery-buddy"
+DATA = Path.home() / ".local/share/battery-buddy"  # his first name, kept so nobody loses their data
 SETTINGS = DATA / "settings.json"
 HEALTH_LOG = DATA / "health.csv"
 

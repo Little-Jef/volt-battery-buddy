@@ -108,7 +108,7 @@ def battery_line():
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="volt", description="Talk to Volt, your battery buddy.")
+    parser = argparse.ArgumentParser(prog="volt", description="Talk to Volt, your desktop buddy.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     say = commands.add_parser("say", help="put a message on his sign")
     say.add_argument("text", nargs="+")

@@ -34,7 +34,7 @@ On Lenovo laptops, the firmware decides what `Long_Life` does. It may change how
 Many laptops forget the limit when they restart. This installs a small service that sets it again at startup and after sleep:
 
 ```sh
-sudo sh /usr/share/volt-battery-buddy/install_service.sh 80   # if you installed the .deb
+sudo sh /usr/share/volt-desktop-buddy/install_service.sh 80   # if you installed the .deb
 sudo sh ~/.local/share/volt/install_service.sh 80             # if you used install.sh
 ```
 

@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds dist/volt-battery-buddy_VERSION_all.deb for Debian, Ubuntu, Mint and Kali.
+# Builds dist/volt-desktop-buddy_VERSION_all.deb for Debian, Ubuntu, Mint and Kali.
 # Usage: sh packaging/make_deb.sh     (the version comes from pyproject.toml)
 set -e
 umask 022
 cd "$(dirname "$0")/.."
-name=volt-battery-buddy
+name=volt-desktop-buddy
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
 [ -n "$version" ] || { echo "No version found in pyproject.toml."; exit 1; }
 root=$(mktemp -d)
@@ -26,7 +26,7 @@ cat > "$root/usr/bin/$name" <<EOF
 #!/bin/sh
 exec /usr/share/$name/start.sh
 EOF
-cat > "$root/usr/bin/volt-battery-diagnose" <<EOF
+cat > "$root/usr/bin/volt-diagnose" <<EOF
 #!/bin/sh
 exec /usr/bin/python3 /usr/share/$name/src/volt_buddy/power/battery_limit.py diagnose
 EOF
@@ -38,7 +38,7 @@ chmod 755 "$root"/usr/bin/*
 
 {
     echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
-    echo "Source: https://github.com/Little-Jef/volt-battery-buddy"
+    echo "Source: https://github.com/Little-Jef/volt-desktop-buddy"
     echo
     echo "Files: *"
     sed -n 's/^Copyright (c) /Copyright: /p' LICENSE
@@ -49,7 +49,7 @@ chmod 755 "$root"/usr/bin/*
 {
     echo "$name ($version) unstable; urgency=medium"
     echo
-    echo "  * See https://github.com/Little-Jef/volt-battery-buddy/releases"
+    echo "  * See https://github.com/Little-Jef/volt-desktop-buddy/releases"
     echo
     echo " -- Little-Jef <Little-Jef@users.noreply.github.com>  $(date -R)"
 } | gzip -9n > "$root/usr/share/doc/$name/changelog.gz"
@@ -63,9 +63,12 @@ Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: python3 (>= 3.10), python3-pyqt6, libx11-6, libxext6, libxss1
 Recommends: libglib2.0-bin, pkexec, upower
 Suggests: xwayland
+Conflicts: volt-battery-buddy
+Replaces: volt-battery-buddy
+Provides: volt-battery-buddy
 Section: utils
 Priority: optional
-Homepage: https://github.com/Little-Jef/volt-battery-buddy
+Homepage: https://github.com/Little-Jef/volt-desktop-buddy
 Description: Linux desktop companion with productivity and battery tools
  Volt lives on your desktop, offers tasks and reminders, and shows local system
  and battery information. On supported laptops he can also set charging limits.
@@ -77,6 +80,10 @@ set -e
 if [ "\$1" = configure ] && command -v py3compile >/dev/null; then
     py3compile -p $name /usr/share/$name
 fi
+# People who had version 2 still have this folder in their login entries.
+if [ "\$1" = configure ] && [ ! -e /usr/share/volt-battery-buddy ]; then
+    ln -sfn $name /usr/share/volt-battery-buddy
+fi
 EOF
 cat > "$root/DEBIAN/prerm" <<EOF
 #!/bin/sh
@@ -84,6 +91,9 @@ set -e
 # Its uninstaller goes away with the package, so the startup service has to go first.
 if [ "\$1" = remove ] && [ -e /etc/systemd/system/volt-charge-limit.service ]; then
     sh /usr/share/$name/install_service.sh remove || true
+fi
+if [ "\$1" = remove ] && [ -L /usr/share/volt-battery-buddy ]; then
+    rm -f /usr/share/volt-battery-buddy
 fi
 if command -v py3clean >/dev/null; then
     py3clean -p $name

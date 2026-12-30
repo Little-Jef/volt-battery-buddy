@@ -127,7 +127,7 @@ if [ -n "$required" ]; then
                 echo "    sudo apt install pipx python3-venv libxss1 libegl1 libxkbcommon-x11-0 \\"
                 echo "        libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0"
                 echo "    pipx install \"$here\" && pipx ensurepath"
-                echo "Then open a new terminal and run: volt-battery-buddy"
+                echo "Then open a new terminal and run: volt-desktop-buddy"
                 exit 1
             fi ;;
     esac
@@ -198,14 +198,14 @@ mkdir -p "$data/applications"
 cat > "$menu" <<ENTRY
 [Desktop Entry]
 Type=Application
-Name=Volt
+Name=Volt Desktop Buddy
 Comment=Your Linux desktop companion
 Exec="$app/start.sh"
 Icon=$app/src/volt_buddy/volt.png
 Categories=Utility;
 ENTRY
 if [ -e "$login" ]; then  # an older copy started at login, so point that at this one
-    printf '[Desktop Entry]\nType=Application\nName=Battery Buddy\nExec="%s"\n' "$app/start.sh" > "$login"
+    printf '[Desktop Entry]\nType=Application\nName=Volt Desktop Buddy\nExec="%s"\n' "$app/start.sh" > "$login"
 fi
 
 echo "Volt is installed. Find him in your applications menu, or run:"
