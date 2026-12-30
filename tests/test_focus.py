@@ -58,7 +58,6 @@ class FocusTest(VoltCase):
     def test_focus_sign_is_visible_without_battery_sign_until_timer_ends(self):
         self.volt.dashboard.show_sign.setChecked(False)
         self.volt.rig.page = self.volt.rig.next_page = ("60%", "On battery", 60, "")
-        self.volt.note = ["A queued message"]
         with mock.patch.object(self.volt.desktop, "catch_clicks_in") as clicks:
             self.volt.start_focus(1)
             self.assertFalse(self.volt.settings["show_sign"])
@@ -92,6 +91,25 @@ class FocusTest(VoltCase):
         self.volt.start_focus(1)
         self.volt.stop_focus()
         self.assertTrue(self.volt.rig.show_sign)
+
+    def test_a_message_shows_before_the_countdown_carries_on(self):
+        for sign in (True, False):
+            with self.subTest(sign=sign):
+                self.volt.dashboard.show_sign.setChecked(sign)
+                self.volt.start_focus(25)
+                self.volt.told("say", "Build finished")
+                self.run_for(1)
+                self.assertEqual(self.volt.rig.page[0], "Build finished")
+                self.run_for(10)
+                self.assertEqual(self.volt.rig.page[1], "Focus")
+                self.volt.stop_focus()
+
+    def test_says_it_is_time_for_a_break_with_the_sign_off(self):
+        self.volt.dashboard.show_sign.setChecked(False)
+        self.run_for(2)
+        self.volt.start_focus(1)
+        self.assertIn("Time for a break!", self.signs_during(75))
+        self.assertTrue(self.volt.rig.show_sign)  # now for the break's countdown
 
     def test_focus_countdown_peeks_out_when_minimized(self):
         self.volt.dashboard.show_sign.setChecked(False)
