@@ -89,14 +89,22 @@ def windows():
     volt.today = lambda: date(2026, 6, 10)
     volt.settings.update(limit="80", limit_checked="Jun 10 at 09:12")
     volt.panel.show_mode()
+    volt.mind.memory.update(met="2026-05-20", days=18, bond=0.4, joy=0.8, pets=42, treats=17, throws=6)
+    dashboard = volt.companion
+    dashboard.live_sampler.read = lambda *_args, **_options: {
+        "cpu": 12.0, "memory": 5.2 * 2**30, "memory_total": 16 * 2**30, "temperature": 48,
+        "disk_free": 210 * 2**30, "disk_total": 460 * 2**30, "battery": INFO["percent"]}
+    dashboard.resize(920, 680)
+    volt.open_companion()
+    QTest.qWait(900)
+    save(dashboard.grab(), "dashboard.png")
+    volt.panel.turn_to(0)
     volt.panel.refresh(INFO)
     volt.panel.refresh_chart()
-    p = volt.panel
-    p.adjustSize()
-    p.refresh(INFO)
-    QTest.qWait(900)
-    p.chart.drawn = 1.0
-    save(p.frame.grab(), "panel.png")
+    QTest.qWait(1500)
+    volt.panel.chart.drawn = 1.0
+    save(dashboard.grab(), "battery.png")
+    dashboard.close()
     volt.state = "stand"
     volt.show_menu()
     menu = volt.menu
@@ -113,7 +121,7 @@ def save(picture, name):
     clear.fill(Qt.GlobalColor.transparent)
     p = QPainter(clear)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if name == "panel.png":
+    if name in ("dashboard.png", "battery.png"):
         path = QPainterPath()
         path.addRoundedRect(QRectF(picture.rect()), 14, 14)
         p.setClipPath(path)
@@ -206,8 +214,9 @@ def animation():
     return sheet
 
 
-hero()
+if sys.argv[1:] != ["windows"]:  # "windows" redraws only the dashboard and menu
+    hero()
+    contact = animation()
+    if len(sys.argv) > 1:  # an overview of the animation, for checking it
+        contact.save(sys.argv[1])
 windows()
-contact = animation()
-if len(sys.argv) > 1:  # an overview of the animation, for checking it
-    contact.save(sys.argv[1])
