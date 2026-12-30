@@ -4,7 +4,10 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, k
 
 [![Downloads](https://img.shields.io/github/downloads/Little-Jef/volt-desktop-buddy/total)](https://github.com/Little-Jef/volt-desktop-buddy/releases) [![Tests](https://github.com/Little-Jef/volt-desktop-buddy/actions/workflows/tests.yml/badge.svg)](https://github.com/Little-Jef/volt-desktop-buddy/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-![Volt on an Xfce desktop: riding a window, hacking, dancing, dressing up for the holidays and showing the battery panel](docs/demo.gif)
+<picture>
+  <source type="image/avif" srcset="docs/demo.avif">
+  <img src="docs/demo.webp" alt="Volt on Kali, Debian, Xubuntu and Linux Mint: riding a window, showing a message from a script, trying on outfits, dancing, doing tricks, changing size, sulking after being thrown until he gets a treat, and keeping the screen on">
+</picture>
 
 **[Install](#install)** · **[Guide](docs/GUIDE.md)** · **[Privacy](docs/PRIVACY.md)** · **[Help Volt](CONTRIBUTING.md)**
 
