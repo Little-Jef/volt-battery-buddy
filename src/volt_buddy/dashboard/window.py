@@ -57,7 +57,6 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
         self.latest = None
         self.sampling = False
         self.closing = threading.Event()
-        self.destroyed.connect(lambda _object=None, event=self.closing: event.set())
         self.notifications = set()
         self.error_alert = None
         self.disk_alert = None
@@ -379,6 +378,11 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
                              "Traffic has gaps with multiple interfaces, resets, or while Volt is stopped.")
 
     def shutdown(self):
+        """Stop everything before Volt quits.
+
+        Don't connect this to destroyed: when Python throws the window away, its attributes may
+        already be gone by then, and an error there ends the whole program.
+        """
         if self.closing.is_set():
             return
         self.closing.set()

@@ -197,7 +197,6 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
             self.companion_error = f"Could not open Volt's companion data: {error}"
             QTimer.singleShot(0, self.show_companion_error)
         if self.companion is not None:
-            self.destroyed.connect(lambda _object=None, companion=self.companion: companion.shutdown())
             if not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
                 self.companion.set_screen_sleep_action(self.desktop.turn_screen_off)
             self.companion.start_focus.connect(self.start_focus)

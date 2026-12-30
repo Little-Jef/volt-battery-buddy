@@ -1,8 +1,11 @@
 """Volt and his dashboard working together. test_dashboard.py checks the window by itself."""
+import ctypes
+import gc
+import sys
 import unittest
+import weakref
 from unittest import mock
 
-from PyQt6 import sip
 from PyQt6.QtWidgets import QLabel, QPushButton
 
 from support import VoltCase  # first, as it finds Volt's code
@@ -120,14 +123,37 @@ class VoltDashboardTest(VoltCase):
         self.assertEqual(window.portrait.appearance[2], "grumpy")
         window.close()
 
-    def test_destroying_buddy_stops_companion_before_closing_storage(self):
+    def test_dashboard_stays_stopped_after_shutdown(self):
         companion = self.volt.companion
-        sip.delete(self.volt)
+        companion.shutdown()
         self.assertTrue(companion.closing.is_set())
         self.assertIsNone(companion.store.db)
         companion.sample()
         companion.check_reminders()
         companion.shutdown()
+
+    def test_throwing_volt_away_in_any_order_is_safe(self):
+        """Python can empty the dashboard before Volt is gone, which once crashed the program."""
+        def collect_last(thing):  # the garbage collector goes through its list in order
+            for name in ("PyObject_GC_UnTrack", "PyObject_GC_Track"):
+                move = getattr(ctypes.pythonapi, name)
+                move.argtypes, move.restype = [ctypes.py_object], None
+                move(thing)
+
+        errors = []
+        with mock.patch.object(sys, "excepthook", lambda _kind, error, _trace: errors.append(error)):
+            for volt_last, dashboard_last in ((True, False), (False, True), (True, True)):
+                volt = buddy.Buddy()
+                volt.timer.stop()
+                if dashboard_last:
+                    collect_last(volt.companion)
+                if volt_last:
+                    collect_last(volt)
+                gone = weakref.ref(volt)
+                del volt
+                gc.collect()
+                self.assertIsNone(gone())
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
