@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QImage, QPainter
 
 from support import VoltCase  # first, as it finds Volt's code
-from volt_buddy import buddy
+from volt_buddy.behavior import shared
 from volt_buddy.character import outfits
 from volt_buddy.character.mind import Mind
 from volt_buddy.character.rig import MOODS, Rig
@@ -40,7 +40,7 @@ class OutfitTest(VoltCase):
         self.run_for(4)
         self.assertIn("hack", self.volt.ideas())
         self.volt.hack = ("whoami", "volt")
-        self.volt.do("hack", buddy.FIDGETS["hack"])
+        self.volt.do("hack", shared.FIDGETS["hack"])
         seen = []
         self.run_for(5, each=lambda _t: seen.append(self.volt.rig.page))
         self.assertIn(("who", "", 60, "code"), seen)

@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from support import VoltCase  # first, as it finds Volt's code
+from volt_buddy.behavior import messages, shared
 from volt_buddy import buddy
 from volt_buddy.power import battery
 
@@ -14,7 +15,7 @@ class MessageTest(VoltCase):
             self.run_for(5)
             self.assertFalse(self.volt.note)
             self.run_for(4)
-            self.assertEqual(self.volt.note, buddy.WAYLAND_NOTE)
+            self.assertEqual(self.volt.note, messages.WAYLAND_NOTE)
             self.run_for(20)
             self.assertFalse(self.volt.note)
             again = buddy.Buddy()  # the next time he starts
@@ -94,7 +95,7 @@ class MessageTest(VoltCase):
         self.assertEqual(self.volt.state, "stand")
 
     def test_does_the_trick_he_is_told(self):
-        for trick in buddy.TRICKS:
+        for trick in shared.TRICKS:
             self.run_for(8)
             self.volt.next_walk = 1e9
             if self.volt.trick_unavailable(trick):

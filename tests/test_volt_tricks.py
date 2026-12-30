@@ -8,7 +8,8 @@ from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
 
 from support import VoltCase, app  # first, as it finds Volt's code
-from volt_buddy import buddy
+from volt_buddy.behavior import shared
+from volt_buddy.character import tricks
 from volt_buddy.character.rig import Rig
 from volt_buddy.power import battery
 from volt_buddy.windows import panel
@@ -52,7 +53,7 @@ class VoltTricksTest(VoltCase):
             with self.subTest(trick=trick):
                 self.volt.go("stand")
                 self.volt.do_trick(trick)
-                self.volt.clock = self.volt.since + 0.18 + buddy.TRICK_BY_NAME[trick].duration / 2
+                self.volt.clock = self.volt.since + 0.18 + tricks.TRICK_BY_NAME[trick].duration / 2
                 self.volt.step_trick(0)
                 self.assertLessEqual(abs(self.volt.rig.value["spin"]), 18.1)
                 self.assertLessEqual(abs(self.volt.rig.whirl), 0.081)
@@ -135,7 +136,7 @@ class VoltTricksTest(VoltCase):
                 self.assertEqual(self.volt.trick_unavailable(name), "")
                 self.assertTrue(self.volt.told_trick(name)[0])
                 self.assertTrue(self.volt.trick_effects.isVisible())
-                self.volt.clock = self.volt.since + 0.18 + buddy.TRICK_BY_NAME[name].duration * 0.5
+                self.volt.clock = self.volt.since + 0.18 + tricks.TRICK_BY_NAME[name].duration * 0.5
                 self.volt.step_trick(0)
                 self.assertAlmostEqual(self.volt.trick_effects.progress, 0.5)
                 if name == "skywriting":
@@ -148,7 +149,7 @@ class VoltTricksTest(VoltCase):
         area = self.volt.area()
         for gentle in (False, True):
             self.volt.settings["reduced_motion"] = gentle
-            for name in buddy.TRICKS:
+            for name in shared.TRICKS:
                 with self.subTest(name=name, gentle=gentle):
                     self.volt.set_locked(False)
                     self.volt.go("stand")
@@ -157,7 +158,7 @@ class VoltTricksTest(VoltCase):
                     self.assertEqual(self.volt.trick_unavailable(name), "")
                     self.volt.do_trick(name)
                     self.assertEqual(self.volt.state, "trick")
-                    self.volt.clock = self.volt.since + 0.18 + buddy.TRICK_BY_NAME[name].duration / 2
+                    self.volt.clock = self.volt.since + 0.18 + tricks.TRICK_BY_NAME[name].duration / 2
                     self.volt.step_trick(0.016)
                     if name == "vanish":
                         self.assertLess(self.volt.rig.trick_opacity, 1)
@@ -175,7 +176,7 @@ class VoltTricksTest(VoltCase):
         area = self.volt.area()
         for gentle in (False, True):
             self.volt.settings["reduced_motion"] = gentle
-            for name in buddy.TRICKS:
+            for name in shared.TRICKS:
                 with self.subTest(name=name, gentle=gentle):
                     self.volt.go("stand")
                     self.volt.perch = self.volt.floor()
@@ -183,7 +184,7 @@ class VoltTricksTest(VoltCase):
                     start = QPointF(self.volt.feet)
                     self.volt.do_trick(name)
                     self.assertEqual(self.volt.state, "trick")
-                    self.volt.clock = self.volt.since + 0.19 + buddy.TRICK_BY_NAME[name].duration
+                    self.volt.clock = self.volt.since + 0.19 + tricks.TRICK_BY_NAME[name].duration
                     self.volt.step_trick(0.016)
                     self.assertEqual(self.volt.state, "stand")
                     self.assertEqual(self.volt.feet, start)

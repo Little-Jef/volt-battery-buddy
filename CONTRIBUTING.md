@@ -50,7 +50,8 @@ XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority} HOME=$(mktemp -d) sh start.sh
 
 | I want to change... | Look in |
 |---|---|
-| What Volt decides to do, and when | `src/volt_buddy/buddy.py` |
+| What Volt does, and when (one file per kind of behavior) | `src/volt_buddy/behavior/` |
+| Starting up, timing, and what he does when he's bored | `src/volt_buddy/buddy.py` |
 | How he looks, moves and feels, his outfits and tricks | `src/volt_buddy/character/` |
 | His right-click menu, battery and settings pages, night checklist | `src/volt_buddy/windows/` |
 | The dashboard (one file per page in `pages/`) | `src/volt_buddy/dashboard/` |
@@ -100,8 +101,8 @@ Check it at every size, while he's moving, and with his sign and headphones. The
 ### A new trick
 
 1. In `src/volt_buddy/character/tricks.py`, add it to `TRICK_LIST` and describe its movement in `trick_frame`. It has to end where it began, and `gentle` should be a calmer version.
-2. In `buddy.py`, give him a pose for it in `pose`. If it needs room, say so in `trick_unavailable`.
-3. If it has props, draw them in `paint_trick_effects` in `character/prop.py`, and add its name beside `"skywriting", "juggle", "vanish"` in `do_trick` and `step_trick`.
+2. In `src/volt_buddy/behavior/`, give him a pose for it in `pose` in `posing.py`. If it needs room, say so in `trick_unavailable` in `performing.py`.
+3. If it has props, draw them in `paint_trick_effects` in `character/prop.py`, and add its name beside `"skywriting", "juggle", "vanish"` in `do_trick` and `step_trick` in `behavior/performing.py`.
 
 The dashboard, the `volt trick` command and the surprise trick pick it up from `TRICK_LIST` by themselves. Run `test_tricks.py` and `test_volt_tricks.py`, which check every trick on the list.
 

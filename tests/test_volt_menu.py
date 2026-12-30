@@ -6,6 +6,7 @@ from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtTest import QTest
 
 from support import PretendAwake, VoltCase  # first, as it finds Volt's code
+from volt_buddy.behavior import menus
 from volt_buddy import buddy
 from volt_buddy.power import battery
 
@@ -44,7 +45,7 @@ class VoltMenuTest(VoltCase):
         self.volt.grab()
         self.volt.menu.fold()
         self.run_for(3)
-        self.assertNotIn(self.volt.act, buddy.SCREEN_TIME)
+        self.assertNotIn(self.volt.act, menus.SCREEN_TIME)
 
     def test_the_screen_stays_on_after_volt_restarts(self):
         battery.save_settings({**self.volt.settings, "keep_awake": True})

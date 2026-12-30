@@ -5,8 +5,22 @@ This is a map for people changing the code. For setting up and running him, see 
 ```
 src/volt_buddy/
   __main__.py      starts Volt
-  buddy.py         decides what Volt does. Everything else reports to it
+  buddy.py         starts Volt and keeps him going, frame by frame
   remote.py        the volt command, and the socket it talks through
+  behavior/        what Volt does. Together these make up the Buddy class
+    places.py        where he can stand, monitors, hiding in the corner
+    moving.py        walking, flying, falling, napping
+    noticing.py      reacting to what happens on the computer
+    messages.py      his sign, and obeying the volt command
+    performing.py    doing tricks
+    playing.py       games, treats, bugs, chasing the mouse
+    feelings.py      mood, greetings and outfits
+    focusing.py      the focus timer
+    bedtime.py       getting the computer ready for the night
+    menus.py         his menu and opening the dashboard
+    posing.py        body language
+    mouse.py         clicks, strokes, drags and throws
+    shared.py        constants more than one of them uses
   character/       Volt himself. Knows nothing about the computer
     rig.py           his body: joints on springs, face, particles
     outfits.py       what he wears
@@ -37,10 +51,12 @@ src/volt_buddy/
 
 ## One frame of Volt's life
 
-`Buddy` in `buddy.py` is a small see-through window with Volt drawn in it. A timer calls `tick`, which calls `step`:
+`Buddy` in `buddy.py` is a small see-through window with Volt drawn in it. It's one class, put together from the classes in `behavior/`. They share everything on `self`, so names must be unique across those files.
+
+A timer calls `tick`, which calls `step`:
 
 1. **Notice.** `sense` and `watch` check the battery and the window he's on, every so often rather than every frame.
-2. **Act.** He's always in one state, such as `stand`, `walk`, `fly`, `trick` or `sleep`. Each has its own method: `step_stand`, `step_walk` and so on. `go("walk")` changes state.
+2. **Act.** He's always in one state, such as `stand`, `walk`, `fly`, `trick` or `sleep`. Each has its own method: `step_stand`, `step_walk` and so on. Search for the name to find its file. `go("walk")` changes state.
 3. **Pose.** `pose` turns the state into targets for his joints, and `rig.step` moves the joints there on springs.
 4. **Draw.** `paintEvent` paints the rig.
 
@@ -53,7 +69,7 @@ While standing he can also perform an **act**, a short gesture like stretching. 
 - **Outside events** arrive as Qt signals from `Senses`. `react` queues them, and `REACTIONS` says which matter most.
 - **Windows** emit signals too, and `Buddy.__init__` connects them. Where a window needs to ask Volt something, `Buddy` gives it a function to call, such as `panel.about`. The windows never import `Buddy`.
 - **Settings** are one dictionary, saved as `settings.json`. `Panel.set_option` changes one and saves it, then `Buddy.setting_changed` responds.
-- **The dashboard** is one class, `CompanionPanel`, put together from the classes in `pages/`. They share everything on `self`, so names must be unique across pages.
+- **The dashboard** is one class, `CompanionPanel`, put together from the classes in `pages/`. It works the same way as `Buddy`.
 
 ## Two things to be careful with
 

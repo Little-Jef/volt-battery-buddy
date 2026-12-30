@@ -21,6 +21,7 @@ from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from volt_buddy import buddy  # noqa: E402
+from volt_buddy.behavior import noticing, places  # noqa: E402
 from volt_buddy.computer import desktop, system  # noqa: E402
 from volt_buddy.computer.desktop import Window  # noqa: E402
 from volt_buddy.power import battery, battery_limit  # noqa: E402
@@ -210,10 +211,8 @@ class VoltCase(unittest.TestCase):
     def monitors(self, *areas):
         """Plug in these monitors, given as (x, y, width, height)."""
         found = [QRect(*area) for area in areas]
-        for module in (desktop, buddy):
-            patch = mock.patch.object(module, "monitors", lambda: found)
-            patch.start()
-            self.addCleanup(patch.stop)
+        for module in (desktop, noticing, places):
+            self.replace(module, "monitors", lambda: found)
         return found
 
     def two_monitors(self):

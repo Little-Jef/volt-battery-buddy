@@ -9,6 +9,7 @@ from PyQt6.QtGui import QCursor, QImage, QPainter
 from PyQt6.QtTest import QTest
 
 from support import VoltCase  # first, as it finds Volt's code
+from volt_buddy.behavior import places, posing
 from volt_buddy import buddy
 from volt_buddy.character.rig import Rig, SPRINGS
 from volt_buddy.computer import desktop
@@ -195,7 +196,7 @@ class DesktopTest(VoltCase):
     def test_chases_the_mouse_onto_the_other_monitor(self):
         self.two_monitors()
         self.run_for(1)
-        with mock.patch.object(buddy.QCursor, "pos", lambda: QPoint(2900, 500)):
+        with mock.patch.object(posing.QCursor, "pos", lambda: QPoint(2900, 500)):
             self.run_for(0.1)
             self.volt.start_chase(30)
             self.run_for(5)
@@ -246,7 +247,7 @@ class DesktopTest(VoltCase):
     def test_chase_keeps_its_distance_and_goes_home(self):
         self.run_for(3)
         mouse = [400.0, 300.0]
-        self.replace(buddy, "QCursor",
+        self.replace(posing, "QCursor",
                      type("Mouse", (), {"pos": staticmethod(lambda: QPoint(*map(int, mouse)))}))
         self.addCleanup(setattr, buddy, "QCursor", QCursor)
         self.volt.start_chase()
@@ -275,7 +276,7 @@ class DesktopTest(VoltCase):
         self.assertFalse(self.volt.bored())
 
     def test_every_size_fits_on_windows_and_floor(self):
-        for size, k in buddy.SCALES.items():
+        for size, k in places.SCALES.items():
             self.volt.desktop.front = None
             self.volt.panel.set_option("size", size)
             self.run_for(5)

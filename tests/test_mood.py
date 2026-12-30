@@ -8,6 +8,7 @@ from unittest import mock
 from PyQt6.QtCore import QPointF
 
 from support import VoltCase  # first, as it finds Volt's code
+from volt_buddy.behavior import noticing
 from volt_buddy import buddy
 from volt_buddy.character.mind import Mind
 from volt_buddy.character.rig import FACE, MOODS
@@ -202,7 +203,7 @@ class MoodTest(VoltCase):
         self.assertIsNone(self.volt.game)
         self.volt.set_locked(False)
         self.assertTrue(self.volt.start_game("bubbles")[0])
-        with mock.patch.object(buddy, "monitors", return_value=[]):
+        with mock.patch.object(noticing, "monitors", return_value=[]):
             self.volt.watch()
         self.assertIsNone(self.volt.game)
         self.assertEqual(self.volt.mind.memory["plays"], 0)
