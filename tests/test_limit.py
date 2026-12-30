@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-import battery_limit as limit  # noqa: E402
+from volt_buddy.power import battery_limit as limit
 
 READ = "[0x0, 0x8001, 0x1, 0x3, 0x2, {0x00, 0x00, 0x00, 0x00}]"
 WRITE = ("[0x0, {0x84, 0x01, 0x00, 0x00}, {0x01, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x00, 0x00}, "
@@ -120,6 +120,57 @@ class DiagnoseTest(unittest.TestCase):
         self.assertNotIn("SECRET", report)
 
 
+class LenovoTest(unittest.TestCase):
+    def setUp(self):
+        self.power = Path(tempfile.mkdtemp())
+        self.saved = self.power / "choice"
+        bat = self.power / "BAT0"
+        bat.mkdir()
+        (bat / "type").write_text("Battery")
+        (bat / "charge_types").write_text("Fast Standard [Long_Life]")
+        for patch in (mock.patch.object(limit, "POWER", self.power),
+                      mock.patch.object(limit, "SAVED", self.saved),
+                      mock.patch.object(limit, "SUPPORTED_MODEL", "some other laptop")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_command(self, word, uid=0):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["battery_limit.py", word]), \
+                mock.patch("os.geteuid", return_value=uid), contextlib.redirect_stdout(out):
+            limit.main()
+        return out.getvalue()
+
+    def test_long_life_mode_is_not_reported_as_a_percentage(self):
+        bat = self.power / "BAT0"
+        self.assertEqual((limit.method(), limit.options()),
+                         ("lenovo", ("standard", "long_life")))
+        out = self.run_command("long_life")
+        self.assertIn("Charge mode: long_life", out)
+        self.assertNotIn("80%", out)
+        self.assertEqual((bat / "charge_types").read_text(), "Long_Life")
+        (bat / "charge_types").write_text("Fast Standard [Long_Life]")
+        self.assertIn("Charge mode: standard", self.run_command("standard"))
+        self.assertIn("Standard", (bat / "charge_types").read_text())
+
+    def test_status_is_readable_without_admin_rights(self):
+        self.assertIn("Charge mode: long_life", self.run_command("status", uid=1000))
+
+    def test_only_offers_modes_the_battery_supports(self):
+        bat = self.power / "BAT0"
+        (bat / "charge_types").write_text("[Standard]")
+        self.assertEqual(limit.options(), ("standard",))
+        with self.assertRaises(SystemExit):
+            self.run_command("long_life")
+
+    def test_reports_unknown_active_mode_without_claiming_a_limit(self):
+        bat = self.power / "BAT0"
+        (bat / "charge_types").write_text("[Fast] Standard Long_Life")
+        out = self.run_command("status")
+        self.assertIn("Charge mode: fast", out)
+        self.assertNotIn("100%", out)
+
+
 class StandardTest(unittest.TestCase):
     """Laptops with Linux's own charge limit files, made up in a temporary folder."""
 
@@ -184,7 +235,7 @@ class StandardTest(unittest.TestCase):
             self.run_command("80")
 
     def test_battery_readings_on_different_laptops(self):
-        import battery
+        from volt_buddy.power import battery
         self.assertEqual(battery.read()["status"], "No battery")
         self.supply("AC", type="Mains", online=0)
         self.supply("usb", type="USB", online=1)  # the real charger has the last word

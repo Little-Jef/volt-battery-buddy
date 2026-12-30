@@ -18,7 +18,7 @@ case "$1" in
 esac
 # A copy only root can change, because it runs as root without asking.
 install -d -o root -g root -m 755 /usr/local/lib/volt
-install -o root -g root -m 755 "$here/battery_limit.py" /usr/local/lib/volt/battery_limit.py
+install -o root -g root -m 755 "$here/src/volt_buddy/power/battery_limit.py" /usr/local/lib/volt/battery_limit.py
 install -o root -g root -m 644 "$here/volt-charge-limit.service" "$unit"
 echo "$1" > /etc/volt-charge-limit
 chmod 644 /etc/volt-charge-limit

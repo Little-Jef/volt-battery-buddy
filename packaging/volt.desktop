@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Volt
-Comment=Your battery buddy
+Comment=Your Linux desktop companion
 Exec=volt-battery-buddy
 TryExec=volt-battery-buddy
 Icon=volt

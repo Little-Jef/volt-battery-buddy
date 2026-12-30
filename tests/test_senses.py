@@ -5,13 +5,13 @@ import sys
 import unittest
 from pathlib import Path
 
-PROJECT = Path(__file__).resolve().parent.parent
+SOURCE = Path(__file__).resolve().parent.parent / "src"
 LISTEN = """
 import sys
 sys.dont_write_bytecode = True
 from PyQt6.QtCore import QCoreApplication, QTimer
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
-from senses import Senses
+from volt_buddy.computer.senses import Senses
 app = QCoreApplication([])
 heard = []
 senses = Senses(QDBusConnection.sessionBus())
@@ -51,7 +51,7 @@ import sys
 sys.dont_write_bytecode = True
 from PyQt6.QtCore import QCoreApplication, QTimer
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
-from senses import Senses
+from volt_buddy.computer.senses import Senses
 
 def open_player():
     player = subprocess.Popen([sys.executable, "-c", sys.argv[1]], stdout=subprocess.PIPE)
@@ -78,7 +78,7 @@ print(heard)
 class LockScreenTest(unittest.TestCase):
     def heard(self, name):
         done = subprocess.run(["dbus-run-session", "--", sys.executable, "-c", LISTEN, name],
-                              cwd=PROJECT, capture_output=True, text=True, timeout=30)
+                              cwd=SOURCE, capture_output=True, text=True, timeout=30)
         return done.stdout.strip() or done.stderr
 
     def test_hears_xfce_and_cinnamon_lock(self):
@@ -95,7 +95,7 @@ class MusicTest(unittest.TestCase):
         code = MUSIC.replace("SCENE", "\n".join(line.strip() for line in scene.strip().splitlines()))
         done = subprocess.run(["dbus-run-session", "--", sys.executable, "-c",
                                code.replace("END", str(end)), PLAYER],
-                              cwd=PROJECT, capture_output=True, text=True, timeout=30)
+                              cwd=SOURCE, capture_output=True, text=True, timeout=30)
         return done.stdout.strip() or done.stderr
 
     def test_hears_playing_pausing_and_nothing_else(self):

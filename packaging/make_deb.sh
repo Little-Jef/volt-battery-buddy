@@ -14,12 +14,12 @@ app=$root/usr/share/$name
 
 mkdir -p "$app" "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" \
          "$root/usr/share/icons/hicolor/512x512/apps" "$root/usr/share/doc/$name"
-for file in *.py; do
-    [ "$file" = make_icon.py ] || install -m 644 "$file" "$app/"
+(cd src && find volt_buddy -name '*.py' -o -name volt.png) | while read -r file; do
+    install -D -m 644 "src/$file" "$app/src/$file"
 done
 install -m 644 volt-charge-limit.service "$app/"
 install -m 755 start.sh install_service.sh volt "$app/"
-install -m 644 volt.png "$root/usr/share/icons/hicolor/512x512/apps/$name.png"
+install -m 644 src/volt_buddy/volt.png "$root/usr/share/icons/hicolor/512x512/apps/$name.png"
 sed "s/^Icon=.*/Icon=$name/" packaging/volt.desktop > "$root/usr/share/applications/$name.desktop"
 
 cat > "$root/usr/bin/$name" <<EOF
@@ -28,7 +28,7 @@ exec /usr/share/$name/start.sh
 EOF
 cat > "$root/usr/bin/volt-battery-diagnose" <<EOF
 #!/bin/sh
-exec /usr/bin/python3 /usr/share/$name/battery_limit.py diagnose
+exec /usr/bin/python3 /usr/share/$name/src/volt_buddy/power/battery_limit.py diagnose
 EOF
 cat > "$root/usr/bin/volt" <<EOF
 #!/bin/sh
@@ -66,10 +66,9 @@ Suggests: xwayland
 Section: utils
 Priority: optional
 Homepage: https://github.com/Little-Jef/volt-battery-buddy
-Description: little bat who holds up your battery status
- Volt lives on your desktop, shows how charged the battery is, sits on your
- windows and reacts to what the computer is doing. On laptops that support it,
- he can also stop charging at a limit to help the battery last.
+Description: Linux desktop companion with productivity and battery tools
+ Volt lives on your desktop, offers tasks and reminders, and shows local system
+ and battery information. On supported laptops he can also set charging limits.
 EOF
 
 cat > "$root/DEBIAN/postinst" <<EOF

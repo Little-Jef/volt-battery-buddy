@@ -17,7 +17,7 @@ stop_volt() {  # only the installed copy
     for process in /proc/[0-9]*; do
         [ "$(readlink "$process/cwd" 2>/dev/null)" = "$app" ] || continue
         case "$(tr '\0' ' ' < "$process/cmdline" 2>/dev/null)" in
-            *python3\ buddy.py*) kill "${process#/proc/}" 2>/dev/null || true ;;
+            *python3\ src/volt_buddy*|*python3\ buddy.py*) kill "${process#/proc/}" 2>/dev/null || true ;;
         esac
     done
 }
@@ -58,7 +58,7 @@ for library in ("libX11.so.6", "libXss.so.1", "libXext.so.6"):
         required.append(library)
 if (os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY")
         and not shutil.which("Xwayland")):
-    required.append("Xwayland")
+    optional.append("Xwayland")
 optional.extend(tool for tool in ("gdbus", "upower", "pkexec") if not shutil.which(tool))
 
 release = {}
@@ -114,7 +114,7 @@ optional_packages=$(printf '%s\n' "$missing" | sed -n 's/^optional_packages=//p'
 case "$family" in
     debian) package_command="sudo apt install" ;;
     fedora) package_command="sudo dnf install" ;;
-    arch) package_command="sudo pacman -S" ;;
+    arch) package_command="sudo pacman -Syu" ;;  # -S alone can mix old and new Qt
     *) package_command="" ;;
 esac
 if [ -n "$required" ]; then
@@ -130,6 +130,18 @@ if [ -n "$required" ]; then
                 echo "Then open a new terminal and run: volt-battery-buddy"
                 exit 1
             fi ;;
+    esac
+    case "$family" in
+        debian) update="sudo apt update && sudo apt upgrade" ;;
+        fedora) update="sudo dnf upgrade --refresh" ;;
+        *) update="" ;;
+    esac
+    case "$family $required" in
+        arch*) echo "The command below also updates your whole system. Restart when it's done." ;;
+        *PyQt6*)
+            echo "Update your whole system and restart first. Mixing old and new versions of Qt"
+            echo "can stop your desktop and apps from opening."
+            [ -z "$update" ] || echo "Update with: $update" ;;
     esac
     if [ -n "$required_packages" ] && [ -n "$package_command" ]; then
         echo "Install them with: $package_command $required_packages"
@@ -151,6 +163,9 @@ if [ -n "$optional" ]; then
     case " $optional " in
         *" pkexec "*) echo "Changing the charge limit from Volt needs pkexec and PolicyKit." ;;
     esac
+    case " $optional " in
+        *" Xwayland "*) echo "Without XWayland, Volt uses a limited native dashboard if Qt Wayland is available." ;;
+    esac
     if [ -n "$optional_packages" ] && [ -n "$package_command" ]; then
         echo "Install optional integrations with: $package_command $optional_packages"
     fi
@@ -159,8 +174,18 @@ fi
 if [ "$here" != "$app" ]; then
     stop_volt
     mkdir -p "$app"
-    cp "$here"/*.py "$here"/*.sh "$here"/volt "$here"/volt.png "$here"/volt-charge-limit.service \
-       "$here"/LICENSE "$app/"
+    # Up to version 2.2 the code was right in this folder.
+    for old in awake battery battery_limit buddy companion_data companion_metrics companion_native \
+               companion_overlay companion_panel desktop make_icon menu mind night outfits panel \
+               prop remote rig senses system tricks; do
+        rm -f "$app/$old.py"
+    done
+    rm -f "$app/make_release.sh" "$app/volt.png"
+    rm -rf "$app/src/volt_buddy" "$app/__pycache__"
+    mkdir -p "$app/src"
+    cp -r "$here/src/volt_buddy" "$app/src/"
+    cp "$here"/*.sh "$here"/volt "$here"/volt-charge-limit.service "$here"/LICENSE "$app/"
+    ln -s src/volt_buddy/power/battery_limit.py "$app/battery_limit.py"  # a short path to type
     chmod +x "$app/start.sh" "$app/volt"
 fi
 mkdir -p "$HOME/.local/bin"
@@ -174,9 +199,9 @@ cat > "$menu" <<ENTRY
 [Desktop Entry]
 Type=Application
 Name=Volt
-Comment=Your battery buddy
+Comment=Your Linux desktop companion
 Exec="$app/start.sh"
-Icon=$app/volt.png
+Icon=$app/src/volt_buddy/volt.png
 Categories=Utility;
 ENTRY
 if [ -e "$login" ]; then  # an older copy started at login, so point that at this one
@@ -187,6 +212,7 @@ echo "Volt is installed. Find him in your applications menu, or run:"
 echo "    \"$app/start.sh\" &"
 echo
 echo "To talk to him from a terminal:  volt say \"Hello!\"   (or volt --help)"
+echo "The volt command needs the X11/XWayland pet; it is unavailable in native dashboard mode."
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) echo "If that isn't found, log out and in again, or run $command" ;;

@@ -5,39 +5,43 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "volt-battery-buddy"
 version = "2.2.0"
-description = "A battery companion for Linux desktops"
+description = "A friendly desktop companion for Linux"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = ["PyQt6"]
 
 [project.scripts]
-volt = "remote:main"
-volt-battery-buddy = "buddy:main"
-volt-battery-diagnose = "battery_limit:diagnose_main"
+volt = "volt_buddy.remote:main"
+volt-battery-buddy = "volt_buddy.buddy:main"
+volt-battery-diagnose = "volt_buddy.power.battery_limit:diagnose_main"
 
-[tool.setuptools]
-py-modules = [
-    "battery",
-    "battery_limit",
-    "buddy",
-    "desktop",
-    "menu",
-    "mind",
-    "outfits",
-    "panel",
-    "prop",
-    "remote",
-    "rig",
-    "senses",
-    "system",
-]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+volt_buddy = ["volt.png"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["packaging/volt.desktop"]
-"share/icons/hicolor/512x512/apps" = ["volt.png"]
-"share/volt-battery-buddy" = [
-    "battery_limit.py",
-    "install_service.sh",
-    "volt-charge-limit.service",
+"share/icons/hicolor/512x512/apps" = ["src/volt_buddy/volt.png"]
+"share/volt-battery-buddy" = ["install_service.sh", "volt-charge-limit.service"]
+"share/volt-battery-buddy/src/volt_buddy/power" = ["src/volt_buddy/power/battery_limit.py"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+src = ["src"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # layout
+    "F",       # unused or undefined names
+    "I",       # import order
+    "B",       # likely bugs
+    "RUF100",  # "noqa" comments that aren't needed
 ]
+ignore = ["B905"]  # zip() without strict=
+
+[tool.ruff.lint.isort]
+known-third-party = ["support"]  # tests/support.py finds Volt's code, so it has to come before it
