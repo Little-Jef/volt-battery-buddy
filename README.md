@@ -34,7 +34,7 @@ He needs Linux, Python 3.10 or newer, and PyQt6.
 |---|---|
 | Xfce on X11 | **Works.** He was made on it |
 | Other X11 desktops (KDE Plasma, Cinnamon, MATE and more) | Not tried yet |
-| Wayland desktops (GNOME, KDE Plasma, Sway and more) | **Limited.** He can't see most windows, and hasn't been tried in everyday use. [What works on Wayland](docs/WAYLAND.md) |
+| Wayland desktops (GNOME, KDE Plasma, Sway and more) | **Limited.** He can't see most windows, and has hardly been tried. [What works on Wayland](docs/WAYLAND.md) |
 
 The charge limit depends on the laptop. It's tested on the Dynabook Portege X40-K, and experimental on many ThinkPad, ASUS, Dell, Framework, LG, Samsung, System76 and other Lenovo models. Everything else works without it. [Check your laptop](docs/CHARGE-LIMIT.md#will-it-work-on-my-laptop)
 
