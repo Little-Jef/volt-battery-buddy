@@ -97,7 +97,7 @@ python3 docs/make_pictures.py windows   # only the dashboard and menu
 python3 docs/make_icon.py               # redraw his icon
 sh packaging/make_deb.sh                # build the .deb into dist/
 sh packaging/make_release.sh 2.2.0      # pack a whole release into dist/
-./volt say "Hello!"                     # the volt command, from a checkout
+./volt say "Hello there"                # the volt command, from a checkout
 ```
 
 You can also install a checkout as a Python package with [pipx](https://pipx.pypa.io): `pipx install .`, then run `volt-battery-buddy`. This doesn't add him to your applications menu, and system libraries such as libXss and libxcb-cursor have to come from your distribution.
