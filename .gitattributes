@@ -4,3 +4,4 @@
 docs/*.gif export-ignore
 docs/*.py export-ignore
 packaging/make_release.sh export-ignore
+packaging/release-notes-*.md export-ignore
