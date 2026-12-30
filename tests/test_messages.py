@@ -39,6 +39,25 @@ class MessageTest(VoltCase):
         self.assertEqual(self.volt.sign_text()[0], "60%")
         self.assertFalse(self.volt.told("say", " \n ")[0])
 
+    def test_brings_his_sign_out_for_messages_and_warnings_when_it_is_off(self):
+        self.volt.dashboard.show_sign.setChecked(False)
+        self.run_for(8)
+        self.assertFalse(self.volt.rig.show_sign)
+        self.volt.told("say", "Build finished")
+        self.run_for(1)
+        self.assertEqual((self.volt.rig.show_sign, self.volt.rig.page[0]), (True, "Build finished"))
+        self.run_for(10)
+        self.assertFalse(self.volt.rig.show_sign)
+        self.volt.say("Yum, power!")  # only chatting
+        self.run_for(1)
+        self.assertFalse(self.volt.rig.show_sign)
+        self.battery["percent"] = 15
+        self.volt.sense()
+        self.run_for(1)
+        self.assertEqual((self.volt.rig.show_sign, self.volt.rig.page[0]), (True, "Feed me!"))
+        self.run_for(12)
+        self.assertFalse(self.volt.rig.show_sign)
+
     def test_messages_wait_their_turn_and_long_ones_come_in_parts(self):
         self.run_for(1)
         words = " ".join(f"word{i}" for i in range(24))
