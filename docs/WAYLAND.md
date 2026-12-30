@@ -2,7 +2,7 @@
 
 Volt was made for X11. On Wayland, programs can't see each other's windows, so he can do less. How much depends on whether your desktop has XWayland, which most do.
 
-**Nobody has tried him in everyday use on Wayland yet.** On GNOME he was tried in an automated test of its window manager. If you try him, please [tell us how it went](https://github.com/Little-Jef/volt-desktop-buddy/issues/new?template=laptop-report.yml).
+**Expect him to be limited.** One person has told us they tried him, on Fedora with KDE Plasma: he ran, but not as well as they'd hoped. On GNOME he's only been tried in an automated test of its window manager. If you try him, please [tell us how it went](https://github.com/Little-Jef/volt-desktop-buddy/issues/new?template=laptop-report.yml).
 
 ## With XWayland
 
