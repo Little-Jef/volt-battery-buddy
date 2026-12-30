@@ -87,7 +87,7 @@ class Focusing:
         elif (kind == "break" and now >= self.next_nag and self.nags < 3 and self.away < 20
                 and self.state == "stand" and not self.hushed):
             self.nags, self.next_nag = self.nags + 1, now + 75
-            self.say(("Go stretch!", "Look outside!", "Still here?!")[self.nags - 1], 5)
+            self.say(("Go stretch!", "Look outside!", "Still here?!")[self.nags - 1], 5, matters=True)
             self.interrupt()
             self.do("huff", FIDGETS["huff"])
         if self.focus is None:

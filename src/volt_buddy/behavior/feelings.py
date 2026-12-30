@@ -28,7 +28,7 @@ class Feelings:
             message = f"Could not save Volt's memories: {error}"
             self.dashboard.status.setText(message)
             self.dashboard.announce(message)
-            self.say("Couldn't save my memories", 6)
+            self.say("Couldn't save my memories", 6, matters=True)
 
     @property
     def feeling(self):

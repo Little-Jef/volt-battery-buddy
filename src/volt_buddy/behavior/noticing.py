@@ -41,12 +41,12 @@ class Noticing:
             self.react("belly")
         low = self.info["percent"] <= 20 and not self.info["plugged"]
         if low and not self.warned_low:
-            self.say("Feed me!", 10)
+            self.say("Feed me!", 10, matters=True)
         self.warned_low = low
         limit = self.settings.get("limit")
         if battery.past_limit(self.info, limit) and self.clock >= self.next_limit_warning:
             self.next_limit_warning = self.clock + 900
-            self.say(f"Past {limit}%!", 12, "Limit not working")
+            self.say(f"Past {limit}%!", 12, "Limit not working", matters=True)
             if self.state in ("stand", "walk"):
                 self.rig.kick(squash=3, ear_l=-400, ear_r=400)
         self.feel_heat()

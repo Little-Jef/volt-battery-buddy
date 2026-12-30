@@ -16,13 +16,24 @@ WAYLAND_NOTE = ["You're using Wayland,", "so I can't see most windows", "or your
 
 class Messages:
     def update_sign_visibility(self):
-        show_battery = self.settings.get("show_sign", False)
-        self.rig.configure({**self.settings, "show_sign": show_battery or self.focus is not None})
-        if self.focus is not None and not show_battery:
-            page = (*self.focus_page()[:2], self.focus_done(), "")
-            self.rig.page = self.rig.next_page = page
+        self.rig.configure({**self.settings, "show_sign": self.wants_sign})
+        if self.wants_sign and not self.settings.get("show_sign", False):
+            # It comes out with the message already on it.
+            big, small, icon = self.sign_text()
+            timing = self.focus and (big, small, icon) == self.focus_page()
+            self.rig.page = self.rig.next_page = (
+                big, small, self.focus_done() if timing else self.info["percent"], icon)
             self.rig.flip = 1.0
         self.clickable()
+
+    @property
+    def warning(self):
+        return self.message_matters and self.clock < self.message_until
+
+    @property
+    def wants_sign(self):
+        """Even with his sign turned off, he holds it up for the timer and for what you need to know."""
+        return bool(self.settings.get("show_sign", False) or self.focus or self.note or self.warning)
 
     def listen(self):
         """Take requests from the volt command."""
@@ -177,11 +188,11 @@ class Messages:
             self.notes.append(list(WAYLAND_NOTE))
 
     def sign_text(self):
-        if self.focus and not self.settings.get("show_sign", False):
-            return self.focus_page()
         if self.note:
             part = int((self.clock - self.note_since) / NOTE_PAGE) % len(self.note)
             return self.note[part], "", "note"
+        if self.focus and not self.settings.get("show_sign", False) and not self.warning:
+            return self.focus_page()
         if self.clock < self.message_until:
             return self.message
         if self.focus:

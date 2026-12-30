@@ -81,6 +81,7 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
         self.fit()
         self.act, self.act_start, self.act_time, self.act_then = None, 0.0, 0.0, None
         self.message, self.message_until = ("", "", ""), 0.0
+        self.message_matters = False
         self.notes = deque()       # messages from the volt command, still to be shown
         self.note, self.note_since, self.note_until = [], 0.0, 0.0  # the one on his sign, in parts
         self.focus = None          # the focus timer: "work" or "break", when it began, and its end
@@ -251,8 +252,10 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
         """Perform something for a while, then optionally call the next step."""
         self.act, self.act_start, self.act_time, self.act_then = act, self.clock, seconds, then
 
-    def say(self, text, seconds=4, small="", icon=""):
+    def say(self, text, seconds=4, small="", icon="", matters=False):
+        """Put something on his sign. If it matters, he brings the sign out even when it's turned off."""
         self.message, self.message_until = (text, small, icon), self.clock + seconds
+        self.message_matters = matters
 
     def interrupt(self):
         """Drop whatever he was busy with."""
@@ -397,6 +400,8 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
             self.mind_the_night()
         if self.note or self.notes:
             self.show_notes()
+        if self.rig.show_sign != self.wants_sign:
+            self.update_sign_visibility()
         getattr(self, "step_" + self.state)(dt)
         self.stick.step(dt)
         self.bug.step(dt)

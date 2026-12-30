@@ -21,7 +21,7 @@ Two topics have their own pages: [charge limits](CHARGE-LIMIT.md) and [Wayland](
 - **Minimize to corner** hides him until you click him.
 - **Quiet mode** stops him wandering, chasing and dancing.
 
-In **Volt settings** you can also show his battery sign, battery percentage and charging cable, which are off at first. **Gentler trick animations** makes his tricks calmer. **Energy: Calm** makes him move less, which saves power.
+In **Volt settings** you can also show his battery sign, battery percentage and charging cable, which are off at first. With the sign off, he still brings it out for your messages, the focus timer and warnings. **Gentler trick animations** makes his tricks calmer. **Energy: Calm** makes him move less, which saves power.
 
 He pauses when he notices that the screen is off or locked. Reminders and timers keep running.
 
