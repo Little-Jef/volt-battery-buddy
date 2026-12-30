@@ -6,6 +6,7 @@ from datetime import date
 from volt_buddy.behavior.shared import BEDTIME
 from volt_buddy.character import outfits
 
+
 class Feelings:
     def companion_state(self):
         bedtime = self.settings.get("bedtime", BEDTIME)

@@ -7,8 +7,8 @@ import weakref
 from unittest import mock
 
 from PyQt6.QtWidgets import QLabel, QPushButton
-
 from support import VoltCase  # first, as it finds Volt's code
+
 from volt_buddy import buddy
 from volt_buddy.power import battery
 from volt_buddy.windows import panel
@@ -30,8 +30,9 @@ class VoltDashboardTest(VoltCase):
 
     def test_companion_initialization_failure_closes_store(self):
         store = mock.Mock()
+        error = buddy.sqlite3.DatabaseError("bad schema")
         with mock.patch.object(buddy, "Store", return_value=store), \
-                mock.patch.object(buddy, "CompanionPanel", side_effect=buddy.sqlite3.DatabaseError("bad schema")), \
+                mock.patch.object(buddy, "CompanionPanel", side_effect=error), \
                 mock.patch.object(buddy.QTimer, "singleShot"):
             volt = buddy.Buddy()
             volt.timer.stop()

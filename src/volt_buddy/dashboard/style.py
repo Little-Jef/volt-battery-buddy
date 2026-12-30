@@ -6,7 +6,6 @@ from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 import volt_buddy
 
-
 STYLE = """
 QDialog#companion { background: #101019; color: #eef0f8; }
 QWidget { color: #eef0f8; font-size: 13px; }

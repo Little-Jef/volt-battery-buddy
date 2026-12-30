@@ -8,8 +8,8 @@ from unittest import mock
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
-
 from support import VoltCase  # first, as it finds Volt's code
+
 from volt_buddy import buddy
 from volt_buddy.power import battery
 from volt_buddy.windows import panel

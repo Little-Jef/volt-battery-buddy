@@ -2,7 +2,7 @@
 import math
 from collections import namedtuple
 
-from PyQt6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal)
+from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
 

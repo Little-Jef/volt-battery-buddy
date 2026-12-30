@@ -5,10 +5,23 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 
-from PyQt6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSize, QTimer, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QFrame, QGraphicsOpacityEffect,
-                             QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-                             QProgressBar, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QProgressBar,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from volt_buddy.dashboard.data import RETENTION, SAMPLE_PERIOD
 from volt_buddy.dashboard.metrics import Sampler
@@ -310,6 +323,7 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
         except (sqlite3.Error, OSError) as error:
             self.status.setText(f"System information unavailable: {error}")
             return
+        connection = samples and (samples[-1][5] or samples[-1][9])
         self.current.setText(
             f"CPU: {self.value(values['cpu'], '%')}   "
             f"Memory: {self.value(values['memory'], ' GiB', 2**30)} used of "
@@ -319,7 +333,7 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
             f"{self.value(values['disk_total'], ' GiB', 2**30)}\n"
             f"Battery: {self.value(values['battery'], '%')}   "
             f"Network: {self.live_sampler.interface_status()} (not an internet test)\n"
-            f"Last recorded connection: {samples[-1][5] or samples[-1][9] or 'Unavailable' if samples else 'Unavailable'}")
+            f"Last recorded connection: {connection or 'Unavailable'}")
         self.overview.setText(self.value(values["battery"], "%"))
         self.charge_hint.setText(info.get("status", "Unavailable"))
         health = info.get("health") if info.get("status") != "No battery" else None
@@ -373,7 +387,8 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
             return self.value(sum(readings) / len(readings), unit, scale) if readings else "Unavailable"
 
         self.history.setText(f"Local history: {len(samples)} samples over up to 30 days.\n"
-                             f"Sample averages — CPU: {average(1, '%')}   Memory: {average(2, ' GiB', 2**30)}   "
+                             f"Sample averages — CPU: {average(1, '%')}   "
+                             f"Memory: {average(2, ' GiB', 2**30)}   "
                              f"Temperature: {average(3, ' °C')}\n{traffic} "
                              "Traffic has gaps with multiple interfaces, resets, or while Volt is stopped.")
 

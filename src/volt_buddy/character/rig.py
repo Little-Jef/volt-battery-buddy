@@ -9,8 +9,18 @@ import random
 from functools import lru_cache
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
-                         QPen, QPixmap, QPolygonF, QRadialGradient)
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QFontMetricsF,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QRadialGradient,
+)
 
 from volt_buddy.character import outfits
 
@@ -342,7 +352,7 @@ class Rig:
         if self.surge > 0 or glasses:
             p.save()
             self.stand(p, v, 0)
-            if self.surge > 0 and self.outfit not in outfits.HOODED and self.outfit not in outfits.COVERS_BOLT:
+            if self.surge > 0 and self.outfit not in (*outfits.HOODED, *outfits.COVERS_BOLT):
                 self.brighten_bolt(p, v)
             if glasses:
                 self.to_head(p, v, 0)

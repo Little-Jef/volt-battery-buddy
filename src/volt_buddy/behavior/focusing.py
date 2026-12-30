@@ -7,6 +7,7 @@ import uuid
 from volt_buddy.behavior.shared import FIDGETS, FOCUS
 from volt_buddy.character.rig import clamp
 
+
 class Focusing:
     @property
     def working(self):

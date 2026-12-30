@@ -17,7 +17,7 @@ import sys
 import time
 from collections import deque
 
-from PyQt6.QtCore import QLockFile, QPointF, QRect, QTimer, Qt
+from PyQt6.QtCore import QLockFile, QPointF, QRect, Qt, QTimer
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -366,7 +366,8 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
             return 33
         saving = (self.settings.get("energy") == "calm"
                   or self.info["percent"] <= 20 and not self.info["plugged"])
-        still = self.state in ("stand", "sleep", "hang", "tucked") or self.state == "wait" and not self.hovering
+        still = (self.state in ("stand", "sleep", "hang", "tucked")
+                 or self.state == "wait" and not self.hovering)
         travelling = not still or self.velocity.manhattanLength() > 5
         if travelling or self.held_by is not None:
             return 33 if saving or self.state in ("walk", "snack", "wait") else 16
@@ -452,7 +453,8 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
             self.start_chase(6)
             return
         if not busy and not self.act and not self.settings.get("stay") \
-                and not self.hushed and self.clock > self.next_walk and self.perch.right - self.perch.left > 60:
+                and not self.hushed and self.clock > self.next_walk \
+                and self.perch.right - self.perch.left > 60:
             self.walk_to = clamp(self.feet.x() + random.choice((-1, 1)) * random.uniform(70, 280),
                                  self.perch.left, self.perch.right)
             self.go("walk")

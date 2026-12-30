@@ -105,7 +105,8 @@ class Moving:
         pace = 78 * max(ramp, 0.2)
         if abs(gap) < 2 or self.queue or self.panel.opened or self.clock < self.petted_until:
             self.go("stand")
-            self.next_walk = self.clock + random.uniform(15, 40) * self.energy[1] * (1 if self.away < 30 else 3)
+            self.next_walk = (self.clock + random.uniform(15, 40) * self.energy[1]
+                              * (1 if self.away < 30 else 3))
             return
         self.feet += QPointF(math.copysign(min(pace * dt, abs(gap)), gap), 0)
         self.offset = self.feet.x() - self.perch.origin

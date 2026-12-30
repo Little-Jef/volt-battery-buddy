@@ -3,8 +3,8 @@ import unittest
 from unittest import mock
 
 from PyQt6.QtWidgets import QApplication
-
 from support import VoltCase  # first, as it finds Volt's code
+
 from volt_buddy.windows import night
 
 
@@ -88,11 +88,11 @@ class NightTest(VoltCase):
                          [("Spotify", {5}, "couldn't measure", True)])
 
     def test_bedtime_choices(self):
-        for bedtime, hour, night in ((23, 22, False), (23, 23, True), (23, 5, True), (23, 6, False),
-                                     (0, 23, False), (0, 0, True), (21, 21, True), (None, 2, False)):
+        for bedtime, hour, late in ((23, 22, False), (23, 23, True), (23, 5, True), (23, 6, False),
+                                    (0, 23, False), (0, 0, True), (21, 21, True), (None, 2, False)):
             self.volt.settings["bedtime"], self.hour = bedtime, hour
             self.volt.check_time()
-            self.assertEqual(self.volt.night, night, (bedtime, hour))
+            self.assertEqual(self.volt.night, late, (bedtime, hour))
 
 
 if __name__ == "__main__":

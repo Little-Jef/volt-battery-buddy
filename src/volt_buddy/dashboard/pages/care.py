@@ -1,7 +1,6 @@
 """Treats, games and tricks."""
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation
-from PyQt6.QtWidgets import (QGridLayout, QLabel, QListWidget, QProgressBar, QPushButton,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QGridLayout, QLabel, QListWidget, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from volt_buddy.character.tricks import TRICK_LIST
 from volt_buddy.dashboard.widgets import TrickPreview

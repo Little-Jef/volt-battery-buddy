@@ -420,7 +420,8 @@ class CompanionPanelTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_reminder_database_failure_is_visible_even_when_panel_is_hidden(self):
-        with mock.patch.object(self.store, "due_reminders", side_effect=sqlite3.OperationalError("disk error")):
+        error = sqlite3.OperationalError("disk error")
+        with mock.patch.object(self.store, "due_reminders", side_effect=error):
             self.panel.check_reminders()
         self.assertIsNotNone(self.panel.error_alert)
         self.assertTrue(self.panel.error_alert.isVisible())

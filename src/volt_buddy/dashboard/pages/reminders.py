@@ -4,8 +4,17 @@ import sqlite3
 import time
 
 from PyQt6.QtCore import QDateTime, QProcess, Qt
-from PyQt6.QtWidgets import (QCheckBox, QDateTimeEdit, QHBoxLayout, QLineEdit, QListWidget,
-                             QMessageBox, QPushButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QDateTimeEdit,
+    QHBoxLayout,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from volt_buddy.power import battery
 

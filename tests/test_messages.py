@@ -4,8 +4,9 @@ import unittest
 from unittest import mock
 
 from support import VoltCase  # first, as it finds Volt's code
-from volt_buddy.behavior import messages, shared
+
 from volt_buddy import buddy
+from volt_buddy.behavior import messages, shared
 from volt_buddy.power import battery
 
 

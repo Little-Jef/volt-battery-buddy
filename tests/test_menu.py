@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import QApplication
 
 from volt_buddy.windows.menu import EDGE_ROOM, HEADER, ROW, Item, Menu
 
-
 app = QApplication.instance() or QApplication([])
 
 

@@ -3,7 +3,6 @@ import unittest
 from unittest import mock
 
 from PyQt6.QtCore import QPointF
-
 from support import VoltCase  # first, as it finds Volt's code
 
 

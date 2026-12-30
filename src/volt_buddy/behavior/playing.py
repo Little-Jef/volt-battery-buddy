@@ -11,6 +11,7 @@ from volt_buddy.character.rig import clamp
 from volt_buddy.computer.desktop import monitor_at
 from volt_buddy.power import battery
 
+
 class Playing:
     def dashboard_care(self, action):
         _success, message = self.care_action(action)

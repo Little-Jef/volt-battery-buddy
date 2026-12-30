@@ -1,6 +1,6 @@
 """Names and playback details shared by Volt's trick entry points."""
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)

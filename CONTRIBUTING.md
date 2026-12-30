@@ -74,9 +74,20 @@ QT_QPA_PLATFORM=offscreen python3 -m unittest discover tests -p test_mood.py   #
 
 Test files are named after the area they cover. For anything Volt does, start your test class from `VoltCase` in `tests/support.py`. If you change the battery code, Wayland or stored data, read [docs/TESTING.md](docs/TESTING.md) too.
 
-### 4. Send a pull request
+### 4. Check the style
 
-Keep it to one change, say how you tried it, and add a picture if it changes how something looks. The tests run on every pull request.
+[Ruff](https://docs.astral.sh/ruff/) finds unused names, likely bugs and messy imports. Its rules are in `pyproject.toml`.
+
+```sh
+pipx run ruff check          # show what it finds
+pipx run ruff check --fix    # fix the simple ones for you
+```
+
+You need [pipx](https://pipx.pypa.io), or install `ruff` any way you like. Volt himself doesn't use it.
+
+### 5. Send a pull request
+
+Keep it to one change, say how you tried it, and add a picture if it changes how something looks. The tests and the style check run on every pull request.
 
 ## Other handy commands
 

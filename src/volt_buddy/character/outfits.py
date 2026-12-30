@@ -3,7 +3,7 @@ import math
 import random
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainterPath, QPen, QPolygonF)
+from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainterPath, QPen, QPolygonF
 
 NEON, BLACK, SEAM = QColor("#50fa7b"), QColor("#1b1d27"), QColor("#5a5f7a")
 RED, DARK_RED, SNOW = QColor("#e8384f"), QColor("#a81f38"), QColor("#f8f8f2")

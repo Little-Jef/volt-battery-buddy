@@ -5,8 +5,7 @@ from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QRegion
 from PyQt6.QtWidgets import QWidget
 
-from volt_buddy.character.tricks import (SKYWRITING_TRAIL_HEIGHT, juggling_frame, skywriting_frame,
-                                         smooth)
+from volt_buddy.character.tricks import SKYWRITING_TRAIL_HEIGHT, juggling_frame, skywriting_frame, smooth
 from volt_buddy.computer.desktop import FLOATING
 
 

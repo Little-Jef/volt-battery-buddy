@@ -7,11 +7,19 @@ import sysconfig
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import (QEasingCurve, QPointF, QProcess, QRectF, Qt, QTimer, QVariantAnimation,
-                          pyqtSignal)
+from PyQt6.QtCore import QEasingCurve, QPointF, QProcess, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QHBoxLayout, QLabel,
-                             QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from volt_buddy.computer.desktop import FLOATING, monitor_at
 from volt_buddy.computer.system import System

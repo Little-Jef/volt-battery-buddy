@@ -5,8 +5,8 @@ from unittest import mock
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QImage, QPainter
-
 from support import VoltCase  # first, as it finds Volt's code
+
 from volt_buddy.behavior import shared
 from volt_buddy.character import outfits
 from volt_buddy.character.mind import Mind

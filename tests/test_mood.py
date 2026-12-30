@@ -6,10 +6,10 @@ from pathlib import Path
 from unittest import mock
 
 from PyQt6.QtCore import QPointF
-
 from support import VoltCase  # first, as it finds Volt's code
-from volt_buddy.behavior import noticing
+
 from volt_buddy import buddy
+from volt_buddy.behavior import noticing
 from volt_buddy.character.mind import Mind
 from volt_buddy.character.rig import FACE, MOODS
 from volt_buddy.power import battery

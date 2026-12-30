@@ -5,8 +5,7 @@ import sqlite3
 import time
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from volt_buddy.dashboard.data import RETENTION
 from volt_buddy.power import battery

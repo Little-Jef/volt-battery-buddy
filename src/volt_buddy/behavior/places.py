@@ -4,7 +4,9 @@ from collections import namedtuple
 
 from PyQt6.QtCore import QPointF
 
-from volt_buddy.character.rig import ANCHOR as FEET, CANVAS as SIZE, DIP, clamp
+from volt_buddy.character.rig import ANCHOR as FEET
+from volt_buddy.character.rig import CANVAS as SIZE
+from volt_buddy.character.rig import DIP, clamp
 from volt_buddy.computer.desktop import monitor_at, monitors
 from volt_buddy.power import battery
 

@@ -8,7 +8,6 @@ from PyQt6.QtCore import QPointF
 from volt_buddy.behavior.shared import BEDTIME, FIDGETS, MORNING
 from volt_buddy.computer.desktop import monitors
 from volt_buddy.power import battery
-from volt_buddy.windows import night
 
 SLEEP_AFTER = 180          # seconds without mouse or keyboard
 NAP_AT_NIGHT = 60          # he nods off sooner after bedtime

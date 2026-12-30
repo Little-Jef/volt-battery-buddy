@@ -6,13 +6,12 @@ from unittest import mock
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtTest import QTest
-
 from support import VoltCase, app  # first, as it finds Volt's code
+
 from volt_buddy.behavior import shared
 from volt_buddy.character import tricks
 from volt_buddy.character.rig import Rig
 from volt_buddy.power import battery
-from volt_buddy.windows import panel
 
 
 class VoltTricksTest(VoltCase):

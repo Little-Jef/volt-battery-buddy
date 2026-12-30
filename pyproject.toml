@@ -27,3 +27,21 @@ volt_buddy = ["volt.png"]
 "share/icons/hicolor/512x512/apps" = ["src/volt_buddy/volt.png"]
 "share/volt-battery-buddy" = ["install_service.sh", "volt-charge-limit.service"]
 "share/volt-battery-buddy/src/volt_buddy/power" = ["src/volt_buddy/power/battery_limit.py"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+src = ["src"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # layout
+    "F",       # unused or undefined names
+    "I",       # import order
+    "B",       # likely bugs
+    "RUF100",  # "noqa" comments that aren't needed
+]
+ignore = ["B905"]  # zip() without strict=
+
+[tool.ruff.lint.isort]
+known-third-party = ["support"]  # tests/support.py finds Volt's code, so it has to come before it

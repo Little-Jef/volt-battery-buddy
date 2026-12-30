@@ -7,11 +7,11 @@ from unittest import mock
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QCursor, QImage, QPainter
 from PyQt6.QtTest import QTest
-
 from support import VoltCase  # first, as it finds Volt's code
-from volt_buddy.behavior import places, posing
+
 from volt_buddy import buddy
-from volt_buddy.character.rig import Rig, SPRINGS
+from volt_buddy.behavior import places, posing
+from volt_buddy.character.rig import SPRINGS, Rig
 from volt_buddy.computer import desktop
 
 

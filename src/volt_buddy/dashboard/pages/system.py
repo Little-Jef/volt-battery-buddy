@@ -9,13 +9,21 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess, Qt
-from PyQt6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSlider,
-                             QSpinBox, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from volt_buddy.dashboard.data import SAMPLE_PERIOD
 from volt_buddy.dashboard.metrics import Sampler
 from volt_buddy.power import battery
-
 
 BACKLIGHTS = Path("/sys/class/backlight")
 
@@ -146,7 +154,8 @@ class SystemPage:
             self.brightness_pending = None
             self.brightness_timer.stop()
             self.refresh_brightness()
-            self.report_error(f"Could not change screen brightness: {detail or 'request failed or timed out'}")
+            self.report_error("Could not change screen brightness: "
+                              f"{detail or 'request failed or timed out'}")
             return
         if self.brightness_pending is not None:
             self.apply_brightness()

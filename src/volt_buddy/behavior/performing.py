@@ -6,6 +6,7 @@ from PyQt6.QtCore import QPointF
 from volt_buddy.behavior.shared import TRICKS
 from volt_buddy.character.tricks import SKYWRITING_TRAIL_HEIGHT, TRICK_BY_NAME, trick_frame
 
+
 class Performing:
     def menu_trick(self, name=None):
         success, message = self.told_trick(name)

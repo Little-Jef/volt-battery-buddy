@@ -14,19 +14,19 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from PyQt6 import sip  # noqa: E402
-from PyQt6.QtCore import QObject, QRect, pyqtSignal  # noqa: E402
-from PyQt6.QtGui import QImage, QPainter  # noqa: E402
-from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6 import sip
+from PyQt6.QtCore import QObject, QRect, pyqtSignal
+from PyQt6.QtGui import QImage, QPainter
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
-from volt_buddy import buddy  # noqa: E402
-from volt_buddy.behavior import noticing, places  # noqa: E402
-from volt_buddy.computer import desktop, system  # noqa: E402
-from volt_buddy.computer.desktop import Window  # noqa: E402
-from volt_buddy.power import battery, battery_limit  # noqa: E402
-from volt_buddy.windows import panel  # noqa: E402
-from volt_buddy.windows.menu import Menu  # noqa: E402
+from volt_buddy import buddy
+from volt_buddy.behavior import noticing, places
+from volt_buddy.computer import desktop, system
+from volt_buddy.computer.desktop import Window
+from volt_buddy.power import battery, battery_limit
+from volt_buddy.windows import panel
+from volt_buddy.windows.menu import Menu
 
 app = QApplication.instance() or QApplication([])
 BATTERY = {"percent": 60, "status": "Discharging", "plugged": False, "health": 86,

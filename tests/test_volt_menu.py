@@ -4,10 +4,10 @@ from unittest import mock
 
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtTest import QTest
-
 from support import PretendAwake, VoltCase  # first, as it finds Volt's code
-from volt_buddy.behavior import menus
+
 from volt_buddy import buddy
+from volt_buddy.behavior import menus
 from volt_buddy.power import battery
 
 

@@ -3,8 +3,16 @@ import math
 import time
 from datetime import date
 
-from PyQt6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint, QPointF,
-                          QPropertyAnimation, QRectF, QTimer, Qt)
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPoint,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+)
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt6.QtWidgets import QFrame, QLabel, QWidget
 
