@@ -52,7 +52,7 @@ class OverviewPage:
         about_heading.addWidget(QLabel("A little about Volt", objectName="sectionTitle"))
         about_heading.addStretch()
         self.battery_button = QPushButton("Battery details")
-        self.battery_button.clicked.connect(self.battery_settings)
+        self.battery_button.clicked.connect(lambda: self.show_page("Battery"))
         about_heading.addWidget(self.battery_button)
         about_box.addLayout(about_heading)
         self.friendship = QLabel("Companion feelings are unavailable in this mode.", objectName="accentText")

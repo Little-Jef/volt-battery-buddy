@@ -29,8 +29,8 @@ class VoltTricksTest(VoltCase):
             self.assertEqual((self.volt.rig.whirl, self.volt.rig.toss), (0, 0))
 
     def test_gentler_tricks_setting_is_saved(self):
-        self.assertFalse(self.volt.panel.reduced_motion.isChecked())
-        self.volt.panel.reduced_motion.setChecked(True)
+        self.assertFalse(self.volt.dashboard.reduced_motion.isChecked())
+        self.volt.dashboard.reduced_motion.setChecked(True)
         self.assertTrue(battery.load_settings()["reduced_motion"])
 
     def test_toss_shows_a_prop_without_enabling_the_battery_sign(self):
@@ -47,7 +47,7 @@ class VoltTricksTest(VoltCase):
         self.assertFalse(rig.show_sign)
 
     def test_gentler_tricks_reduce_travel_and_rotation(self):
-        self.volt.panel.reduced_motion.setChecked(True)
+        self.volt.dashboard.reduced_motion.setChecked(True)
         for trick in ("flip", "whirl", "toss", "loop"):
             with self.subTest(trick=trick):
                 self.volt.go("stand")

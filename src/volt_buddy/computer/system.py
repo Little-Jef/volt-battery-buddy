@@ -1,6 +1,6 @@
 """How busy the computer is: processor, memory, and which apps are working hardest.
 
-Only used while the panel's Computer page or the night checklist is open.
+Only used while the dashboard's Computer page or the night checklist is open.
 """
 import os
 from collections import namedtuple

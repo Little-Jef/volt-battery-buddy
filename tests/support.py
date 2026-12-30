@@ -24,8 +24,8 @@ from volt_buddy import buddy
 from volt_buddy.behavior import noticing, places
 from volt_buddy.computer import desktop, system
 from volt_buddy.computer.desktop import Window
+from volt_buddy.dashboard.pages import settings
 from volt_buddy.power import battery, battery_limit
-from volt_buddy.windows import panel
 from volt_buddy.windows.menu import Menu
 
 app = QApplication.instance() or QApplication([])
@@ -120,7 +120,7 @@ class VoltCase(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())  # kept after the test, so nothing late reaches your real files
         battery.DATA, battery.SETTINGS = folder, folder / "settings.json"
         battery.HEALTH_LOG = folder / "health.csv"
-        panel.AUTOSTART = folder / "autostart.desktop"
+        settings.AUTOSTART = folder / "autostart.desktop"
         self.battery = dict(BATTERY)
         self.replace(battery, "read", lambda: dict(self.battery))
         self.replace(buddy, "Desktop", PretendDesktop)
@@ -137,10 +137,10 @@ class VoltCase(unittest.TestCase):
         self.volt.timer.stop()
         self.default_battery_visuals = (
             self.volt.rig.show_sign, self.volt.rig.show_percent, self.volt.rig.show_cable,
-            self.volt.panel.show_sign.isChecked(), self.volt.panel.show_percent.isChecked(),
-            self.volt.panel.show_cable.isChecked())
-        for switch in (self.volt.panel.show_sign, self.volt.panel.show_percent,
-                       self.volt.panel.show_cable):
+            self.volt.dashboard.show_sign.isChecked(), self.volt.dashboard.show_percent.isChecked(),
+            self.volt.dashboard.show_cable.isChecked())
+        for switch in (self.volt.dashboard.show_sign, self.volt.dashboard.show_percent,
+                       self.volt.dashboard.show_cable):
             switch.setChecked(True)
         self.volt.show()
         self.area = self.volt.area()

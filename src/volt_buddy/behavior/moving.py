@@ -103,7 +103,7 @@ class Moving:
         gap = self.walk_to - self.feet.x()
         ramp = min((self.clock - self.since) / 0.3, abs(gap) / 24, 1)
         pace = 78 * max(ramp, 0.2)
-        if abs(gap) < 2 or self.queue or self.panel.opened or self.clock < self.petted_until:
+        if abs(gap) < 2 or self.queue or self.dashboard.opened or self.clock < self.petted_until:
             self.go("stand")
             self.next_walk = (self.clock + random.uniform(15, 40) * self.energy[1]
                               * (1 if self.away < 30 else 3))

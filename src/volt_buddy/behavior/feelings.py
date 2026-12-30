@@ -26,9 +26,8 @@ class Feelings:
         except OSError as error:
             logging.exception("Could not save Volt's memories")
             message = f"Could not save Volt's memories: {error}"
-            if self.dashboard is not None:
-                self.dashboard.status.setText(message)
-                self.dashboard.announce(message)
+            self.dashboard.status.setText(message)
+            self.dashboard.announce(message)
             self.say("Couldn't save my memories", 6)
 
     @property
@@ -93,7 +92,7 @@ class Feelings:
     def choose_outfit(self, name):
         if name not in dict(outfits.WARDROBE) or not self.outfit_available(name):
             return False
-        self.panel.set_option("outfit", name)
+        self.dashboard.set_option("outfit", name)
         return True
 
     def dashboard_outfit(self, name):

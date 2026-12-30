@@ -11,13 +11,15 @@ from PyQt6.QtTest import QTest
 from support import VoltCase  # first, as it finds Volt's code
 
 from volt_buddy import buddy
+from volt_buddy.dashboard.chart import Chart
+from volt_buddy.dashboard.pages import settings
+from volt_buddy.dashboard.pages.battery import system_python
 from volt_buddy.power import battery
-from volt_buddy.windows import panel
 
 
 class ChartTest(unittest.TestCase):
     def test_health_line_includes_values_outside_the_default_range(self):
-        chart = panel.Chart()
+        chart = Chart()
         chart.resize(400, 180)
         points = [(0, 110), (50, 40), (100, 105)]
         chart.show_data([points], 0, 100, low=50)
@@ -35,7 +37,7 @@ class ChartTest(unittest.TestCase):
                 self.assertGreater(image.pixelColor(round(position.x()), round(position.y())).alpha(), 0)
 
     def test_line_preserves_gaps_and_clips_at_the_plot_boundary(self):
-        chart = panel.Chart()
+        chart = Chart()
         chart.resize(400, 180)
         chart.show_data([[(-10, 70), (25, 70)], [(75, 70), (110, 70)]], 0, 100)
         self.assertEqual((chart.low, chart.high), (0, 100))
@@ -54,7 +56,7 @@ class ChartTest(unittest.TestCase):
     def test_recorded_history_fills_plot_for_different_time_spans_and_widths(self):
         for width, start, end in ((400, 20, 80), (900, 49.9, 50.1)):
             with self.subTest(width=width, start=start, end=end):
-                chart = panel.Chart()
+                chart = Chart()
                 chart.resize(width, 180)
                 chart.show_data([[(start, 70), (end, 70)]], 0, 100)
                 self.assertAlmostEqual(chart.spot(start, 70).x(), chart.plot().left())
@@ -70,7 +72,7 @@ class ChartTest(unittest.TestCase):
                 self.assertGreater(image.pixelColor(round(chart.plot().right()), y).alpha(), 0)
 
     def test_animation_reveals_the_fitted_line_from_left_to_right(self):
-        chart = panel.Chart()
+        chart = Chart()
         chart.resize(400, 180)
         chart.show_data([[(20, 70), (80, 70)]], 0, 100)
         chart.drawn = 0.5
@@ -86,7 +88,7 @@ class ChartTest(unittest.TestCase):
     def test_smooth_line_does_not_overshoot_recorded_values(self):
         spots = [QPointF(0, 70), QPointF(20, 90), QPointF(50, 20),
                  QPointF(55, 80), QPointF(100, 70)]
-        path = panel.Chart.smooth_path(spots)
+        path = Chart.smooth_path(spots)
         for i in range(1001):
             point = path.pointAtPercent(i / 1000)
             for left, right in zip(spots, spots[1:]):
@@ -98,7 +100,7 @@ class ChartTest(unittest.TestCase):
                 self.fail(f"Point outside recorded time range: {point}")
 
     def test_gap_is_shaded_and_does_not_show_a_nearest_reading(self):
-        chart = panel.Chart()
+        chart = Chart()
         chart.resize(400, 180)
         chart.show_data([[(0, 70), (25, 70)], [(75, 70), (100, 70)]], 0, 100)
         image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
@@ -116,7 +118,7 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(chart.hover, (25, 70))
 
     def test_only_isolated_readings_have_permanent_markers(self):
-        chart = panel.Chart()
+        chart = Chart()
         chart.resize(400, 180)
         chart.show_data([[(0, 70), (25, 70)], [(75, 70)]], 0, 100)
         image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
@@ -129,7 +131,7 @@ class ChartTest(unittest.TestCase):
         self.assertGreater(image.pixelColor(round(chart.spot(75, 70).x()), y - 2).alpha(), 0)
 
     def test_empty_and_single_point_history(self):
-        chart = panel.Chart()
+        chart = Chart()
         chart.resize(400, 180)
         chart.show_data([[]], 0, 100)
         self.assertEqual((chart.segments, chart.start, chart.end), ([], 0, 100))
@@ -147,17 +149,17 @@ class ChartTest(unittest.TestCase):
 class BatteryTest(VoltCase):
     def test_installed_package_uses_its_console_launcher(self):
         folder = Path(tempfile.mkdtemp())
-        with mock.patch.object(panel, "HERE", folder), \
-                mock.patch.object(panel.sysconfig, "get_path", return_value=str(folder / "bin")), \
+        with mock.patch.object(settings, "HERE", folder), \
+                mock.patch.object(settings.sysconfig, "get_path", return_value=str(folder / "bin")), \
                 mock.patch.object(sys, "argv", [str(folder / "bin/volt-battery-buddy")]):
             launcher = folder / "bin/volt-battery-buddy"
             launcher.parent.mkdir()
             launcher.touch()
-            self.assertEqual(panel.launcher(), launcher)
+            self.assertEqual(settings.launcher(), launcher)
 
     def test_the_admin_helper_never_runs_a_virtual_environments_python(self):
         with mock.patch.object(sys, "executable", "/home/someone/venv/bin/python3"):
-            self.assertNotIn("venv", panel.system_python())
+            self.assertNotIn("venv", system_python())
 
     def test_charger(self):
         self.run_for(2)
@@ -173,18 +175,18 @@ class BatteryTest(VoltCase):
 
     def test_appearance_switches_hide_cable_sign_and_percentage(self):
         self.volt.message_until = 0
-        self.volt.panel.show_cable.setChecked(False)
-        self.volt.panel.show_sign.setChecked(False)
-        self.volt.panel.show_percent.setChecked(False)
+        self.volt.dashboard.show_cable.setChecked(False)
+        self.volt.dashboard.show_sign.setChecked(False)
+        self.volt.dashboard.show_percent.setChecked(False)
         self.assertFalse(self.volt.rig.show_cable)
         self.assertFalse(self.volt.rig.show_sign)
         self.assertFalse(self.volt.rig.show_percent)
         self.assertNotIn("60%", self.volt.sign_text())
         self.assertFalse(self.volt.rig.show_sign)
 
-        self.volt.panel.show_cable.setChecked(True)
-        self.volt.panel.show_sign.setChecked(True)
-        self.volt.panel.show_percent.setChecked(True)
+        self.volt.dashboard.show_cable.setChecked(True)
+        self.volt.dashboard.show_sign.setChecked(True)
+        self.volt.dashboard.show_percent.setChecked(True)
         self.assertTrue(self.volt.rig.show_cable)
         self.assertTrue(self.volt.rig.show_sign)
         self.assertTrue(self.volt.rig.show_percent)
@@ -203,10 +205,10 @@ class BatteryTest(VoltCase):
 
     def test_panel_opens_counts_up_and_only_works_while_open(self):
         self.run_for(2)
-        p = self.volt.panel
-        self.volt.toggle_panel()
+        p = self.volt.dashboard
+        self.volt.toggle_dashboard()
         self.assertTrue(self.volt.dashboard.isVisible())
-        p.turn_to(0)
+        p.show_page("Battery")
         for _ in range(50):  # it counts up in real time, which takes longer on a busy computer
             if p.values["percent"].text() == "60%" and p.values["hours"].text() == "3h 00m":
                 break
@@ -214,11 +216,11 @@ class BatteryTest(VoltCase):
         self.assertEqual(p.values["percent"].text(), "60%")
         self.assertEqual(p.values["hours"].text(), "3h 00m")
         self.assertFalse(p.gauge_timer.isActive())
-        p.tabs.button(1).click()
+        p.show_page("Computer")
         QTest.qWait(900)
         self.assertTrue(p.gauge_timer.isActive())
         self.assertIsNotNone(p.gauges["cpu"].value)
-        p.pop_close()
+        p.hide()
         QTest.qWait(400)
         self.assertFalse(p.gauge_timer.isActive() or self.volt.dashboard.isVisible())
 
@@ -250,15 +252,15 @@ class BatteryTest(VoltCase):
         self.battery.update(percent=82)
         self.run_for(6)
         self.assertEqual(self.volt.message[0], "Past 80%!")
-        self.volt.panel.refresh(self.volt.info)
-        self.assertIn("isn't working", self.volt.panel.note.text())
+        self.volt.dashboard.refresh_battery(self.volt.info)
+        self.assertIn("isn't working", self.volt.dashboard.note.text())
         self.volt.message_until = 0
         self.run_for(30)
         self.assertLess(self.volt.message_until, self.volt.clock)  # doesn't nag
         self.battery.update(status="Not charging")
         self.run_for(6)
-        self.volt.panel.refresh(self.volt.info)
-        self.assertNotIn("isn't working", self.volt.panel.note.text())
+        self.volt.dashboard.refresh_battery(self.volt.info)
+        self.assertNotIn("isn't working", self.volt.dashboard.note.text())
         info = {"plugged": True, "status": "Charging", "percent": 95}
         self.assertFalse(battery.past_limit(info, "100") or battery.past_limit(info, "auto"))
 
@@ -283,13 +285,13 @@ class BatteryTest(VoltCase):
         volt.timer.stop()
         for _ in range(1200):
             volt.step(1 / 30)
-        volt.toggle_panel()
+        volt.toggle_dashboard()
         QTest.qWait(700)
-        self.assertEqual(volt.panel.values["health"].text(), "--")
-        self.assertIn("doesn't offer", volt.panel.note.text())
-        self.assertTrue(volt.panel.tip.isHidden())
-        self.assertFalse(self.volt.panel.tip.isHidden())
-        self.assertEqual(volt.panel.mode_buttons, {})
+        self.assertEqual(volt.dashboard.values["health"].text(), "--")
+        self.assertIn("doesn't offer", volt.dashboard.note.text())
+        self.assertTrue(volt.dashboard.tip.isHidden())
+        self.assertFalse(self.volt.dashboard.tip.isHidden())
+        self.assertEqual(volt.dashboard.mode_buttons, {})
         self.assertNotIn("belly", volt.queue)
 
     def test_battery_health_is_recorded_separately_from_system_history(self):
@@ -313,10 +315,10 @@ class BatteryTest(VoltCase):
         self.assertEqual(battery.tell_story([], True, now), "Just plugged in.")
 
     def test_wont_quit_while_changing_the_limit(self):
-        self.volt.panel.job = object()
+        self.volt.dashboard.job = object()
         self.volt.leave()
         self.assertEqual(self.volt.message[0], "One moment")
-        self.volt.panel.job = None
+        self.volt.dashboard.job = None
 
 
 if __name__ == "__main__":

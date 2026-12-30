@@ -43,7 +43,7 @@ QLabel#careStatus { color: #d4c1f4; background: #29233a; border: 1px solid #4437
                     border-radius: 9px; padding: 9px 12px; }
 QFrame#hero QLabel { background: transparent; }
 QFrame#hero QLabel#heroPill { background: #534170; }
-QWidget#legacyPage { background: #1d202d; border: 1px solid #303445; border-radius: 12px; }
+QWidget#controlsPage { background: #1d202d; border: 1px solid #303445; border-radius: 12px; }
 QListWidget#navigation { background: transparent; border: 0; outline: 0; padding: 0; }
 QListWidget#navigation::item { color: #b5b9c9; border-radius: 8px; padding: 10px 12px; }
 QListWidget#navigation::item:hover { background: #292b3c; color: #ffffff; }

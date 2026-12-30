@@ -49,7 +49,7 @@ class MoodTest(VoltCase):
         self.volt.pose(0.016)
         self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
         self.volt.act = None
-        self.volt.panel.opened = True
+        self.volt.dashboard.opened = True
         self.volt.pose(0.016)
         self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
 
@@ -64,7 +64,7 @@ class MoodTest(VoltCase):
         self.assertEqual(self.volt.feeling, "grumpy")
         self.assertIn("grumpy", self.volt.dashboard.mood_badge.text())
         for size in ("small", "large"):
-            self.volt.panel.choices["size"].buttons[size].click()
+            self.volt.dashboard.choices["size"].buttons[size].click()
 
             def check_mood(_time):
                 self.assertEqual(self.volt.character_state()["mood"], "grumpy")
@@ -231,7 +231,7 @@ class MoodTest(VoltCase):
         self.volt.stop_focus()
         self.volt.go("stand")
         self.assertTrue(self.volt.start_game("bubbles")[0])
-        self.volt.panel.quiet.setChecked(True)
+        self.volt.dashboard.quiet.setChecked(True)
         self.assertIsNone(self.volt.game)
         self.assertEqual(self.volt.mind.memory["plays"], 0)
 
@@ -259,7 +259,7 @@ class MoodTest(VoltCase):
         self.date = date(2026, 12, 25)
         self.run_for(4)  # he puts his hat on first
         self.assertEqual(self.volt.message[0], "Merry Christmas!")
-        self.assertIn("day 199", self.volt.panel.about()[0])
+        self.assertIn("day 199", self.volt.character_state()["story"][0])
 
     def test_feeding_him_a_bug(self):
         self.run_for(3)

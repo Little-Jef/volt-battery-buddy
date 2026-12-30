@@ -3,7 +3,7 @@ import math
 
 from volt_buddy.character.tricks import TRICK_BY_NAME
 
-BEDTIME, MORNING = 23, 6    # hours of the day (bedtime can be changed in the panel)
+BEDTIME, MORNING = 23, 6    # hours of the day (bedtime can be changed in his settings)
 FOCUS = 25                 # minutes, unless you ask for something else
 TRICKS = tuple(TRICK_BY_NAME)
 

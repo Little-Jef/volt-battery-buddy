@@ -139,7 +139,7 @@ class Mind:
                 else "Good friends" if bond < 0.7 else "Best friends")
 
     def about(self, hour, bedtime, today):
-        """Two short lines for the panel."""
+        """Two short lines for the dashboard."""
         m = self.memory
         days = (today - date.fromisoformat(m["met"])).days + 1 if m["met"] else 1
 

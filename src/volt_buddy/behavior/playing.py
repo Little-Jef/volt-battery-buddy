@@ -27,7 +27,7 @@ class Playing:
             elif self.state not in ("stand", "walk") or (action == "chase" and self.settings.get("stay")):
                 self.dashboard.announce("Wake Volt first; mouse chase also needs Stay here turned off.")
             elif action == "chase":
-                self.panel.pop_close()
+                self.dashboard.hide()
                 self.start_chase()
                 self.dashboard.game_status.setText("Mouse chase in progress")
                 self.dashboard.announce("Volt is following your mouse.", self.dashboard.game_status)
@@ -57,7 +57,7 @@ class Playing:
         self.rig.kick(squash=3)
 
     def step_chase(self, dt):
-        if self.panel.opened or self.clock > self.chase_until:
+        if self.dashboard.opened or self.clock > self.chase_until:
             self.fly_back()
             return
         still = self.clock - self.cursor_moved
@@ -159,14 +159,12 @@ class Playing:
 
     def cancel_treat(self):
         if not self.bug.isVisible():
-            if self.dashboard is not None:
-                self.dashboard.announce("There is no waiting treat to remove.")
+            self.dashboard.announce("There is no waiting treat to remove.")
             return
         self.bug.hide()
         if self.state == "hunt":
             self.fly_back()
-        if self.dashboard is not None:
-            self.dashboard.announce("Treat removed; none was counted.")
+        self.dashboard.announce("Treat removed; none was counted.")
 
     def start_game(self, kind, keyboard=False):
         if self.game is not None:
@@ -249,9 +247,8 @@ class Playing:
         self.recent_interaction = "Recently: you finished a game together."
         self.update_unlocks()
         self.save_mind()
-        if self.dashboard is not None:
-            self.dashboard.announce("Game complete! Volt enjoyed playing with you.")
-            self.dashboard.refresh_system()
+        self.dashboard.announce("Game complete! Volt enjoyed playing with you.")
+        self.dashboard.refresh_system()
         self.say("That was fun!", 4)
         self.rig.burst("heart", 5, y=-88)
 
@@ -262,8 +259,7 @@ class Playing:
             for token in game["tokens"]:
                 token.close()
                 token.deleteLater()
-        if self.dashboard is not None:
-            self.dashboard.set_game_state(None)
+        self.dashboard.set_game_state(None)
 
     def cancel_game(self):
         if self.game is None:
@@ -273,8 +269,7 @@ class Playing:
         if fetching:
             self.fly_back()
         self.say("Maybe later!", 3)
-        if self.dashboard is not None:
-            self.dashboard.announce("Play stopped; no game was counted.")
+        self.dashboard.announce("Play stopped; no game was counted.")
 
     def step_snack(self, _dt):  # chewing in mid-air
         self.feet += QPointF(0, 0.5 * math.sin(self.clock * 7))

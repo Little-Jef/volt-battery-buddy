@@ -12,8 +12,7 @@ class Performing:
         success, message = self.told_trick(name)
         if not success:
             self.say(message, 4)
-            if self.dashboard is not None:
-                self.dashboard.announce(message)
+            self.dashboard.announce(message)
 
     def dashboard_trick_unavailable(self, name):
         if self.game is not None:

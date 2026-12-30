@@ -1,1 +1,1 @@
-"""The big window: care, tasks, reminders, system history and privacy."""
+"""The big window that opens when you click Volt, with a page for everything."""

@@ -226,7 +226,7 @@ class DesktopTest(VoltCase):
         _left, right = self.two_monitors()
         self.window(x=1920, y=0, width=1920, maximized=True)
         self.run_for(6)
-        self.volt.toggle_panel()
+        self.volt.toggle_dashboard()
         QTest.qWait(600)
         self.assertTrue(right.contains(self.volt.dashboard.geometry().center()))
 
@@ -278,7 +278,7 @@ class DesktopTest(VoltCase):
     def test_every_size_fits_on_windows_and_floor(self):
         for size, k in places.SCALES.items():
             self.volt.desktop.front = None
-            self.volt.panel.set_option("size", size)
+            self.volt.dashboard.set_option("size", size)
             self.run_for(5)
             self.assertEqual(self.volt.feet.y(), self.area.bottom() + 1)
             self.assertEqual(self.volt.width(), math.ceil(290 * k))
@@ -298,7 +298,7 @@ class DesktopTest(VoltCase):
     def test_calm_moves_less_than_playful(self):
         moves = {}
         for energy in ("calm", "playful"):
-            self.volt.panel.set_option("energy", energy)
+            self.volt.dashboard.set_option("energy", energy)
             self.run_for(20)
             last, count = self.volt.act, 0
             for _ in range(6000):
@@ -317,7 +317,7 @@ class DesktopTest(VoltCase):
         self.volt.clicked()
         self.run_for(1)
         self.assertEqual(self.volt.state, "stand")
-        self.assertFalse(self.volt.panel.opened)
+        self.assertFalse(self.volt.dashboard.opened)
 
     def test_does_nothing_while_the_screen_is_off_or_locked(self):
         self.run_for(1)

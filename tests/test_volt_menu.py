@@ -51,7 +51,7 @@ class VoltMenuTest(VoltCase):
         battery.save_settings({**self.volt.settings, "keep_awake": True})
         again = buddy.Buddy()
         again.timer.stop()
-        self.assertTrue(again.awake.on and again.panel.keep_awake.isChecked())
+        self.assertTrue(again.awake.on and again.dashboard.keep_awake.isChecked())
         again.dashboard.shutdown()
         again.dashboard.close()
         again.close()
@@ -65,7 +65,7 @@ class VoltMenuTest(VoltCase):
             QTest.qWait(20)
         warning.assert_called_once()
         self.assertFalse(self.volt.settings["keep_awake"])
-        self.assertFalse(self.volt.panel.keep_awake.isChecked())
+        self.assertFalse(self.volt.dashboard.keep_awake.isChecked())
         self.assertNotEqual(self.volt.act, "screen_on")
 
     def test_menu_opens_beside_him_on_the_side_with_room(self):
@@ -188,11 +188,11 @@ class VoltMenuTest(VoltCase):
 
     def test_minimized_keeps_his_favourite_spot(self):
         self.volt.feet = QPointF(500, 400)
-        self.volt.panel.stay.setChecked(True)
+        self.volt.dashboard.stay.setChecked(True)
         self.volt.minimize()
         self.run_for(5)
         self.assertEqual(self.volt.state, "tucked")
-        self.volt.panel.set_option("size", "small")
+        self.volt.dashboard.set_option("size", "small")
         self.run_for(1)
         self.assertEqual(self.volt.state, "tucked")
         self.volt.come_out()
@@ -205,14 +205,14 @@ class VoltMenuTest(VoltCase):
         left = Qt.MouseButton.LeftButton
         QTest.mouseClick(self.volt, left, pos=spot)
         self.run_for(0.4)
-        self.assertTrue(self.volt.panel.opened)
-        self.volt.panel.pop_close()
+        self.assertTrue(self.volt.dashboard.opened)
+        self.volt.dashboard.hide()
         self.run_for(1)
         QTest.mouseClick(self.volt, left, pos=spot)
         QTest.mouseDClick(self.volt, left, pos=spot)
         self.run_for(0.4)
         self.assertEqual(self.volt.state, "trick")
-        self.assertFalse(self.volt.panel.opened)
+        self.assertFalse(self.volt.dashboard.opened)
 
 
 if __name__ == "__main__":

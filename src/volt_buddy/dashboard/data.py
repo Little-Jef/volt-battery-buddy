@@ -10,14 +10,16 @@ SAMPLE_PERIOD = 5 * 60
 
 class Store:
     def __init__(self, path):
-        path = Path(path)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        descriptor = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-        try:
-            os.fchmod(descriptor, 0o600)
-        finally:
-            os.close(descriptor)
-        self.db = sqlite3.connect(path)
+        """path is None to keep everything in memory only, when the file can't be opened."""
+        if path is not None:
+            path = Path(path)
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            descriptor = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            try:
+                os.fchmod(descriptor, 0o600)
+            finally:
+                os.close(descriptor)
+        self.db = sqlite3.connect(":memory:" if path is None else path)
         self.db.execute("PRAGMA secure_delete = ON")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > 1:

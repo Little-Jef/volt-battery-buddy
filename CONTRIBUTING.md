@@ -53,8 +53,8 @@ XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority} HOME=$(mktemp -d) sh start.sh
 | What Volt does, and when (one file per kind of behavior) | `src/volt_buddy/behavior/` |
 | Starting up, timing, and what he does when he's bored | `src/volt_buddy/buddy.py` |
 | How he looks, moves and feels, his outfits and tricks | `src/volt_buddy/character/` |
-| His right-click menu, battery and settings pages, night checklist | `src/volt_buddy/windows/` |
-| The dashboard (one file per page in `pages/`) | `src/volt_buddy/dashboard/` |
+| His right-click menu and the night checklist | `src/volt_buddy/windows/` |
+| The dashboard, his settings and the battery page (one file per page in `pages/`) | `src/volt_buddy/dashboard/` |
 | What he notices: windows, Wi-Fi, USB, music, the screen | `src/volt_buddy/computer/` |
 | Battery readings and the charge limit | `src/volt_buddy/power/` |
 | The version for Wayland without XWayland | `src/volt_buddy/wayland/` |

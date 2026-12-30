@@ -56,7 +56,7 @@ class FocusTest(VoltCase):
         self.assertEqual(self.volt.dashboard.focus_countdown.current.text(), "00:10")
 
     def test_focus_sign_is_visible_without_battery_sign_until_timer_ends(self):
-        self.volt.panel.show_sign.setChecked(False)
+        self.volt.dashboard.show_sign.setChecked(False)
         self.volt.rig.page = self.volt.rig.next_page = ("60%", "On battery", 60, "")
         self.volt.note = ["A queued message"]
         with mock.patch.object(self.volt.desktop, "catch_clicks_in") as clicks:
@@ -83,18 +83,18 @@ class FocusTest(VoltCase):
     def test_disabling_battery_sign_during_focus_replaces_battery_immediately(self):
         self.volt.start_focus(1)
         self.volt.rig.page = self.volt.rig.next_page = ("60%", "On battery", 60, "")
-        self.volt.panel.show_sign.setChecked(False)
+        self.volt.dashboard.show_sign.setChecked(False)
         self.assertTrue(self.volt.rig.show_sign)
         self.assertEqual(self.volt.rig.page[:2], ("01:00", "Focus"))
         self.volt.stop_focus()
         self.assertFalse(self.volt.rig.show_sign)
-        self.volt.panel.show_sign.setChecked(True)
+        self.volt.dashboard.show_sign.setChecked(True)
         self.volt.start_focus(1)
         self.volt.stop_focus()
         self.assertTrue(self.volt.rig.show_sign)
 
     def test_focus_countdown_peeks_out_when_minimized(self):
-        self.volt.panel.show_sign.setChecked(False)
+        self.volt.dashboard.show_sign.setChecked(False)
         self.volt.go("tucked")
         self.volt.start_focus(1)
         self.volt.pose(0.016)

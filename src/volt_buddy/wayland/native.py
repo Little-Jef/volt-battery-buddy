@@ -61,7 +61,7 @@ class NativeDashboard(QObject):
         try:
             self.dashboard.refresh()
         except sqlite3.Error as error:
-            self.dashboard.report_error(f"Could not read Volt's companion data: {error}")
+            self.dashboard.report_error(f"Could not read Volt's saved data: {error}")
 
     def refresh_battery(self):
         self.info = battery.read()

@@ -1,7 +1,7 @@
 """Volt: a little bat who lives on your desktop and holds up your battery status.
 
 Run:  sh start.sh
-Click Volt for the panel, double-click for a trick, right-click for the menu.
+Click Volt for the dashboard, double-click for a trick, right-click for the menu.
 Drag or throw him, or stroke his head with the mouse. Minimized, he hides in
 the corner: hover to see the battery, click to bring him back.
 
@@ -34,7 +34,7 @@ from volt_buddy.behavior.performing import Performing
 from volt_buddy.behavior.places import Places
 from volt_buddy.behavior.playing import Playing
 from volt_buddy.behavior.posing import Posing
-from volt_buddy.behavior.shared import BEDTIME, FIDGETS
+from volt_buddy.behavior.shared import FIDGETS
 from volt_buddy.character.mind import Mind
 from volt_buddy.character.prop import Bug, Stick, TrickEffects, paint_monitor
 from volt_buddy.character.rig import DIP, Rig, clamp
@@ -44,7 +44,6 @@ from volt_buddy.computer.senses import Senses
 from volt_buddy.dashboard.data import Store
 from volt_buddy.dashboard.window import Dashboard
 from volt_buddy.power import battery
-from volt_buddy.windows.panel import Panel
 
 # Energy: how long between fidgets, between walks, and before he gets bored (in seconds)
 ENERGY = {"calm": (2.5, 3, math.inf), "normal": (1, 1, 600), "playful": (0.55, 0.5, 240)}
@@ -170,54 +169,35 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
         self.before = QPointF(self.feet)
         self.place()
 
-        self.panel = Panel(self.settings)
-        self.panel.limit_changed.connect(self.limit_changed)
-        self.panel.stay_changed.connect(self.set_stay)
-        self.panel.setting_changed.connect(self.setting_changed)
-        self.panel.thermometer = self.senses.temperature
-        self.panel.origin = lambda: self.above(149)
-        self.panel.quit_clicked.connect(self.leave)
         self.awake = Awake(self.desktop)
         if self.settings.get("keep_awake"):  # the lock screen may start later, and is asked then
             self.awake.keep(True)
-        self.panel.helper_ended.connect(self.limit_lowered)
-        self.store = self.dashboard = None
         self.storage_error = None
         self.recent_interaction = ""
         self.last_shown_mood = None
-        try:
-            self.store = Store(battery.DATA / "companion.sqlite3")
-            self.store.prune()
-            self.dashboard = Dashboard(self.store, self.settings, self.senses.temperature,
-                                            lambda: self.info, lambda: self.locked or self.frozen)
-        except (sqlite3.Error, OSError) as error:
-            if self.store is not None:
-                self.store.close()
-                self.store = None
-            self.storage_error = f"Could not open Volt's companion data: {error}"
-            QTimer.singleShot(0, self.show_storage_error)
-        if self.dashboard is not None:
-            if not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
-                self.dashboard.set_screen_sleep_action(self.desktop.turn_screen_off)
-            self.dashboard.start_focus.connect(self.start_focus)
-            self.dashboard.stop_focus.connect(self.stop_focus)
-            self.dashboard.character_info = self.character_state
-            self.dashboard.care_requested.connect(self.dashboard_care)
-            self.dashboard.cancel_treat_requested.connect(self.cancel_treat)
-            self.dashboard.play_requested.connect(self.dashboard_play)
-            self.dashboard.trick_requested.connect(self.dashboard_trick)
-            self.dashboard.trick_availability = self.dashboard_trick_unavailable
-            self.dashboard.cancel_play_requested.connect(self.cancel_game)
-            self.dashboard.pop_bubble_requested.connect(self.pop_bubble)
-            self.dashboard.outfit_requested.connect(self.dashboard_outfit)
-            self.dashboard.set_actions_enabled(True)
-            self.panel.attach_dashboard(self.dashboard)
-            self.dashboard.battery_settings.connect(lambda: self.panel.turn_to(0))
-        self.panel.dashboard_clicked.connect(self.open_dashboard)
-        self.panel.wardrobe_clicked.connect(self.open_wardrobe)
+        self.dashboard = self.make_dashboard()
+        self.dashboard.origin = lambda: self.above(149)
+        self.dashboard.character_info = self.character_state
+        self.dashboard.trick_availability = self.dashboard_trick_unavailable
+        if not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
+            self.dashboard.set_screen_sleep_action(self.desktop.turn_screen_off)
+        for signal_, action in ((self.dashboard.limit_changed, self.limit_changed),
+                                (self.dashboard.helper_ended, self.limit_lowered),
+                                (self.dashboard.stay_changed, self.set_stay),
+                                (self.dashboard.setting_changed, self.setting_changed),
+                                (self.dashboard.quit_clicked, self.leave),
+                                (self.dashboard.start_focus, self.start_focus),
+                                (self.dashboard.stop_focus, self.stop_focus),
+                                (self.dashboard.care_requested, self.dashboard_care),
+                                (self.dashboard.cancel_treat_requested, self.cancel_treat),
+                                (self.dashboard.play_requested, self.dashboard_play),
+                                (self.dashboard.trick_requested, self.dashboard_trick),
+                                (self.dashboard.cancel_play_requested, self.cancel_game),
+                                (self.dashboard.pop_bubble_requested, self.pop_bubble),
+                                (self.dashboard.outfit_requested, self.dashboard_outfit)):
+            signal_.connect(action)
+        self.dashboard.set_actions_enabled(True)
 
-        self.panel.about = lambda: self.mind.about(self.hour(), self.settings.get("bedtime", BEDTIME),
-                                                    self.today())
         self.say("Hi! I'm Volt")
         self.do("wake", 1.2)
         self.greet()
@@ -227,6 +207,27 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
         self.timer = QTimer(self, timeout=self.tick)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.start(16)
+
+    def make_dashboard(self):
+        """Open the saved tasks and history, or carry on without them if that fails."""
+        def build(**options):
+            return Dashboard(self.store, self.settings, self.senses.temperature, lambda: self.info,
+                             lambda: self.locked or self.frozen, controls=True, **options)
+
+        self.store = None
+        try:
+            self.store = Store(battery.DATA / "companion.sqlite3")
+            self.store.prune()
+            return build()
+        except (sqlite3.Error, OSError) as error:
+            if self.store is not None:
+                self.store.close()
+            self.storage_error = f"Could not open Volt's saved data: {error}"
+            QTimer.singleShot(0, self.show_storage_error)
+        self.store = Store(None)
+        dashboard = build(saves=False)
+        dashboard.status.setText(self.storage_error)
+        return dashboard
 
     def go(self, state):
         if state not in ("walk", "sleep"):
@@ -312,7 +313,7 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
                 self.launch(crouch=False)
 
     def leave(self):
-        if self.panel.job:  # don't disappear halfway through changing the charge limit
+        if self.dashboard.job:  # don't disappear halfway through changing the charge limit
             self.say("One moment", 3, "Changing limit")
             return
         QApplication.quit()
@@ -386,7 +387,7 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
     def step(self, dt):
         self.clock += dt
         if self.clock >= self.next_sense:
-            self.next_sense = self.clock + (1 if self.panel.opened else 5)
+            self.next_sense = self.clock + (1 if self.dashboard.opened else 5)
             self.sense()
         if self.clock >= self.next_watch:
             self.next_watch = self.clock + (1.0 if self.state in ("sleep", "hang") else 0.5)
@@ -402,7 +403,7 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
         self.mind_the_bug()
         if self.click_due is not None and self.clock >= self.click_due:
             self.click_due = None
-            self.toggle_panel()
+            self.toggle_dashboard()
         if self.stick.isVisible():
             spot = QPointF(self.perch.origin + self.stick_offset, self.perch.y)
             if self.settings.get("stay"):
@@ -423,7 +424,7 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
     def step_stand(self, dt):
         if not self.ride(dt):
             return
-        busy = self.panel.opened or self.clock < self.petted_until
+        busy = self.dashboard.opened or self.clock < self.petted_until
         if self.act and self.clock - self.act_start >= self.act_time:
             then, self.act, self.act_then, self.look_at = self.act_then, None, None, None
             if then:
@@ -524,9 +525,9 @@ def main():
         try:
             native = NativeDashboard()
         except (sqlite3.Error, OSError) as error:
-            message = f"Could not open Volt's companion data: {error}"
+            message = f"Could not open Volt's saved data: {error}"
             print(message, file=sys.stderr)
-            QMessageBox.critical(None, "Volt companion data unavailable", message)
+            QMessageBox.critical(None, "Volt's saved data is unavailable", message)
             sys.exit(3)
         app.setQuitOnLastWindowClosed(True)
         native.dashboard.finished.connect(app.quit)
@@ -541,8 +542,7 @@ def main():
         sys.exit(3)
     app.aboutToQuit.connect(buddy.cancel_game)
     app.aboutToQuit.connect(buddy.save_mind)
-    if buddy.dashboard is not None:
-        app.aboutToQuit.connect(buddy.dashboard.shutdown)
+    app.aboutToQuit.connect(buddy.dashboard.shutdown)
     signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
     buddy.listen()
     app.aboutToQuit.connect(lambda: remote.address().unlink(missing_ok=True))

@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from PyQt6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QFrame,
     QGraphicsOpacityEffect,
@@ -23,12 +24,16 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from volt_buddy.computer.desktop import monitor_at
 from volt_buddy.dashboard.data import RETENTION, SAMPLE_PERIOD
 from volt_buddy.dashboard.metrics import Sampler
+from volt_buddy.dashboard.pages.battery import BatteryPage
 from volt_buddy.dashboard.pages.care import CarePage
+from volt_buddy.dashboard.pages.computer import ComputerPage
 from volt_buddy.dashboard.pages.overview import OverviewPage
 from volt_buddy.dashboard.pages.privacy import PrivacyPage
 from volt_buddy.dashboard.pages.reminders import RemindersPage
+from volt_buddy.dashboard.pages.settings import SettingsPage
 from volt_buddy.dashboard.pages.system import SystemPage
 from volt_buddy.dashboard.pages.tasks import TasksPage
 from volt_buddy.dashboard.pages.wardrobe import WardrobePage
@@ -36,14 +41,17 @@ from volt_buddy.dashboard.style import STYLE, navigation_icon, volt_face_icon
 
 
 class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, SystemPage,
-                     PrivacyPage, QDialog):
+                PrivacyPage, BatteryPage, ComputerPage, SettingsPage, QDialog):
     """The window itself: its sidebar, its timers, and keeping every page up to date."""
 
     start_focus = pyqtSignal()
     stop_focus = pyqtSignal()
-    battery_settings = pyqtSignal()
+    limit_changed = pyqtSignal(str)
+    helper_ended = pyqtSignal(bool)  # whether the limit script worked
+    stay_changed = pyqtSignal(bool)
+    setting_changed = pyqtSignal(str)
+    quit_clicked = pyqtSignal()
     sample_ready = pyqtSignal(object)
-    visibility_changed = pyqtSignal(bool)
     care_requested = pyqtSignal(str)
     cancel_treat_requested = pyqtSignal()
     play_requested = pyqtSignal(str)
@@ -52,12 +60,16 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
     outfit_requested = pyqtSignal(str)
     trick_requested = pyqtSignal(str)
 
-    def __init__(self, store, settings, thermometer, battery_info, locked, parent=None):
+    def __init__(self, store, settings, thermometer, battery_info, locked, parent=None,
+                 controls=False, saves=True):
+        """controls adds the pages that need Volt himself. saves=False hides those that need the store."""
         super().__init__(parent, Qt.WindowType.Window)
         self.store, self.settings = store, settings
         self.thermometer, self.battery_info, self.locked = thermometer, battery_info, locked
         self.character_info = lambda: None
         self.actions_enabled = False
+        self.controls, self.opened = controls, False
+        self.origin = lambda: None  # where Volt is, to open on his monitor
         self.trick_availability = lambda _name: "Desktop tricks require the X11/XWayland pet."
         self.wardrobe_signature = None
         self.setWindowTitle("Volt — desktop companion")
@@ -142,6 +154,13 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
                 ("Care & play", "A little time together goes a long way.", self.care_page()),
                 ("Wardrobe", "Find a look that feels like Volt.", self.wardrobe_page())):
             self.add_page(title, description, page)
+        if controls:
+            self.add_page("Battery", "Charge, health and battery controls.", self.battery_page())
+            self.add_page("Computer", "See what your computer is working on.", self.computer_page())
+            self.add_page("Volt settings", "Make your companion feel at home.", self.settings_page())
+        if not saves:
+            for title in ("Productivity", "Reminders", "History & privacy"):
+                self.navigation.item(self.page_index(title)).setHidden(True)
         self.navigation.currentRowChanged.connect(self.select_page)
         self.tabs.currentChanged.connect(self.navigation.setCurrentRow)
         self.navigation.setCurrentRow(0)
@@ -180,25 +199,75 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
         self.navigation.addItem(QListWidgetItem(navigation_icon(title), title))
         return index
 
+    def page_index(self, title):
+        return next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == title)
+
+    def show_page(self, title):
+        self.navigation.setCurrentRow(self.page_index(title))
+
+    @staticmethod
+    def controls_page():
+        page = QWidget(objectName="controlsPage")
+        box = QVBoxLayout(page)
+        box.setContentsMargins(18, 18, 18, 18)
+        box.setSpacing(10)
+        return page, box
+
+    def bring_up(self):
+        """Open in the center of the monitor Volt is on, or come to the front."""
+        if not self.isVisible():
+            area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
+            self.resize(min(self.width(), area.width()), min(self.height(), area.height()))
+            self.move(area.center() - self.rect().center())
+            if self.controls:
+                self.refresh_chart()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def start_page(self):
+        """Start what the page in view needs, and stop what the others were doing."""
+        if not self.controls:
+            return
+        self.gauge_timer.stop()
+        title = self.tabs.tabText(self.tabs.currentIndex())
+        if not self.opened:
+            return
+        if title == "Battery":
+            self.chart.replay()
+        elif title == "Computer":
+            self.rewind_computer()
+            self.system.reset()
+            self.gauge_timer.start(700)  # a quick first look, then every 2 seconds
+        elif title == "Volt settings":
+            character = self.character_info()
+            self.about_him.setText("\n".join(character["story"]) if character else "")
+
     def select_page(self, index):
         if index < 0:
             return
-        if index != 5:
+        if self.tabs.tabText(index) != "Care & play":
             self.trick_preview.stop()
         self.tabs.setCurrentIndex(index)
         self.page_title.setText(self.tabs.tabText(index))
         self.page_subtitle.setText(self.page_descriptions[index])
+        self.start_page()
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.visibility_changed.emit(True)
+        self.opened = True
+        if self.controls:
+            self.refresh_battery(self.battery_info())
+        self.start_page()
         self.refresh_system()
 
     def hideEvent(self, event):
         if hasattr(self, "trick_preview"):
             self.trick_preview.stop()
         super().hideEvent(event)
-        self.visibility_changed.emit(False)
+        self.opened = False
+        if hasattr(self, "gauge_timer"):
+            self.gauge_timer.stop()
 
     @staticmethod
     def card(title=None, description=None):

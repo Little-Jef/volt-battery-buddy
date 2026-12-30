@@ -62,14 +62,14 @@ class NightTest(VoltCase):
 
     def test_nothing_closes_if_the_night_limit_fails(self):
         card = self.bedside()
-        self.volt.panel.run_helper = lambda command: self.assertEqual(command, "70")
+        self.volt.dashboard.run_helper = lambda command: self.assertEqual(command, "70")
         card.go.click()
-        self.volt.panel.helper_ended.emit(False)
+        self.volt.dashboard.helper_ended.emit(False)
         self.run_for(10)
         self.assertEqual(self.volt.desktop.asked, [])
         self.assertTrue(card.go.isEnabled())
         card.go.click()
-        self.volt.panel.helper_ended.emit(True)
+        self.volt.dashboard.helper_ended.emit(True)
         self.assertEqual(self.volt.desktop.asked, [1])
 
     def test_the_night_can_end_in_sleep(self):

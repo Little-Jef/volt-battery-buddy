@@ -27,10 +27,9 @@ class Focusing:
         self.focus = ("work", now, now + minutes * 60)
         self.focus_id = uuid.uuid4().hex
         self.update_sign_visibility()
-        if self.dashboard is not None:
-            self.dashboard.focus_status.setText(f"Focus timer: {minutes} minutes started")
-            self.focus_displayed = None
-            self.update_focus_countdown()
+        self.dashboard.focus_status.setText(f"Focus timer: {minutes} minutes started")
+        self.focus_displayed = None
+        self.update_focus_countdown()
         self.queue.pop("music", None)
         self.say("Let's focus!", 3)
         if self.state != "tucked" and not self.settings.get("stay"):
@@ -44,8 +43,7 @@ class Focusing:
         self.focus = None
         self.focus_id = None
         self.update_sign_visibility()
-        if self.dashboard is not None:
-            self.dashboard.focus_status.setText("Focus timer: stopped")
+        self.dashboard.focus_status.setText("Focus timer: stopped")
         self.say("Timer stopped", 3)
 
     def focus_page(self):
@@ -64,21 +62,18 @@ class Focusing:
         kind, start, end = self.focus
         now = self.seconds()
         if kind == "work" and now >= end:
-            if self.dashboard is not None:
-                self.dashboard.focus_status.setText("Focus timer: work interval complete")
+            self.dashboard.focus_status.setText("Focus timer: work interval complete")
             if self.focus_id:
-                if self.store is not None:
-                    try:
-                        self.store.record_focus(self.focus_id, time.time() - (now - end))
-                        self.dashboard.refresh()
-                    except sqlite3.Error as error:
-                        self.dashboard.report_error(f"Could not save focus session: {error}")
+                try:
+                    self.store.record_focus(self.focus_id, time.time() - (now - end))
+                    self.dashboard.refresh()
+                except sqlite3.Error as error:
+                    self.dashboard.report_error(f"Could not save focus session: {error}")
                 self.focus_id = None
             rest = clamp((end - start) / 5, 60, 900)  # 5 minutes after 25
             if now < end + rest:
                 self.focus = ("break", end, end + rest)
-                if self.dashboard is not None:
-                    self.dashboard.focus_status.setText("Focus complete; break in progress")
+                self.dashboard.focus_status.setText("Focus complete; break in progress")
                 self.nags, self.next_nag = 0, now + 90
                 self.notes.appendleft(["Time for a break!"])
             else:  # the computer was locked, so you've already had one
@@ -87,8 +82,7 @@ class Focusing:
             self.celebrate()
         elif kind == "break" and now >= end:
             self.focus = None
-            if self.dashboard is not None:
-                self.dashboard.focus_status.setText("Focus timer: complete")
+            self.dashboard.focus_status.setText("Focus timer: complete")
             self.notes.appendleft(["Break's over. Ready?"])
         elif (kind == "break" and now >= self.next_nag and self.nags < 3 and self.away < 20
                 and self.state == "stand" and not self.hushed):
@@ -98,15 +92,14 @@ class Focusing:
             self.do("huff", FIDGETS["huff"])
         if self.focus is None:
             self.update_sign_visibility()
-        if self.dashboard is not None:
-            if self.focus is not None:
-                self.update_focus_countdown()
-            else:
-                self.focus_displayed = None
-                self.dashboard.set_focus_countdown(0)
+        if self.focus is not None:
+            self.update_focus_countdown()
+        else:
+            self.focus_displayed = None
+            self.dashboard.set_focus_countdown(0)
 
     def update_focus_countdown(self):
-        if self.dashboard is None or self.focus is None:
+        if self.focus is None:
             return
         kind, _start, end = self.focus
         remaining = max(0, math.ceil(end - self.seconds()))

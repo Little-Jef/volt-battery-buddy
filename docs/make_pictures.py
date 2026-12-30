@@ -22,14 +22,14 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from volt_buddy import buddy  # noqa: E402
 from volt_buddy.character.rig import DIP, Rig  # noqa: E402
+from volt_buddy.dashboard.pages import settings  # noqa: E402
 from volt_buddy.power import battery, battery_limit  # noqa: E402
-from volt_buddy.windows import panel  # noqa: E402
 
 random.seed(7)
 folder = Path(tempfile.mkdtemp())
 battery.DATA, battery.SETTINGS = folder, folder / "settings.json"
 battery.HEALTH_LOG = folder / "health.csv"
-panel.AUTOSTART = folder / "autostart.desktop"
+settings.AUTOSTART = folder / "autostart.desktop"
 battery_limit.options = lambda: ("100", "80", "70")
 INFO = {"percent": 64, "status": "Discharging", "plugged": False, "health": 96, "watts": 7.8,
         "hours": 4.6}
@@ -88,7 +88,7 @@ def windows():
     volt.timer.stop()
     volt.today = lambda: date(2026, 6, 10)
     volt.settings.update(limit="80", limit_checked="Jun 10 at 09:12")
-    volt.panel.show_mode()
+    volt.dashboard.show_mode()
     volt.mind.memory.update(met="2026-05-20", days=18, bond=0.4, joy=0.8, pets=42, treats=17, throws=6)
     dashboard = volt.dashboard
     dashboard.live_sampler.read = lambda *_args, **_options: {
@@ -98,11 +98,11 @@ def windows():
     volt.open_dashboard()
     QTest.qWait(900)
     save(dashboard.grab(), "dashboard.png")
-    volt.panel.turn_to(0)
-    volt.panel.refresh(INFO)
-    volt.panel.refresh_chart()
+    volt.dashboard.show_page("Battery")
+    volt.dashboard.refresh_battery(INFO)
+    volt.dashboard.refresh_chart()
     QTest.qWait(1500)
-    volt.panel.chart.drawn = 1.0
+    volt.dashboard.chart.drawn = 1.0
     save(dashboard.grab(), "battery.png")
     dashboard.close()
     volt.state = "stand"

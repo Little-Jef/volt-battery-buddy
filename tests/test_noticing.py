@@ -55,7 +55,7 @@ class NoticingTest(VoltCase):
         self.run_for(6)
         self.assertNotIn("dance", self.signs_during(60))
         self.battery.update(percent=60)
-        self.volt.panel.dance.setChecked(False)
+        self.volt.dashboard.dance.setChecked(False)
         self.assertFalse(self.volt.rig.headphones)
         self.assertNotIn("dance", self.signs_during(60))
 

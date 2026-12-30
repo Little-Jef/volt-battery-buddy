@@ -22,11 +22,11 @@ class OutfitTest(VoltCase):
             self.date = day
             self.run_for(3)
             self.assertEqual(self.volt.rig.outfit, outfit, day)
-        self.volt.panel.set_option("outfit", "hacker")
+        self.volt.dashboard.set_option("outfit", "hacker")
         self.date = date(2026, 12, 25)
         self.run_for(3)
         self.assertEqual(self.volt.rig.outfit, "hacker")  # your choice beats the calendar
-        self.volt.panel.set_option("outfit", "none")
+        self.volt.dashboard.set_option("outfit", "none")
         self.assertIsNone(self.volt.rig.outfit)
 
     def test_hacker_types_on_his_sign(self):
@@ -36,7 +36,7 @@ class OutfitTest(VoltCase):
         self.assertEqual(self.volt.dashboard.page_title.text(), "Wardrobe")
         self.volt.dashboard.wardrobe_buttons["hacker"].click()
         self.assertEqual(self.volt.settings["outfit"], "hacker")
-        self.volt.panel.pop_close()
+        self.volt.dashboard.hide()
         self.run_for(4)
         self.assertIn("hack", self.volt.ideas())
         self.volt.hack = ("whoami", "volt")

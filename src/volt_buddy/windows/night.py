@@ -11,8 +11,8 @@ from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLa
 
 from volt_buddy.computer import system
 from volt_buddy.computer.desktop import FLOATING, monitor_at
+from volt_buddy.dashboard.widgets import Choice
 from volt_buddy.power import battery
-from volt_buddy.windows.panel import STYLE, Choice
 
 LOOK = 2000              # milliseconds spent watching how busy everything is
 BUSY, BIG = 2, 0.4       # percent of the processor, or GB of memory, that makes a program heavy
@@ -20,6 +20,20 @@ BUSY, BIG = 2, 0.4       # percent of the processor, or GB of memory, that makes
 CAREFUL = ("term", "konsole", "kitty", "alacritty", "foot", "tilix", "wezterm", "ghostty",
            "code", "codium", "cursor", "jetbrains", "idea", "pycharm", "emacs", "virt", "vmware")
 ENDINGS = [("screen", "Screen off"), ("sleep", "Sleep")]
+
+STYLE = """
+#panel { background: #282a36; border: 1px solid #6272a4; border-radius: 14px; }
+QLabel, QCheckBox { color: #f8f8f2; font-size: 13px; }
+#title { font-size: 16px; font-weight: bold; }
+#dim { color: #b6bfdb; font-size: 12px; }
+QPushButton { background: #44475a; color: #f8f8f2; border: 0; border-radius: 7px;
+              padding: 7px 11px; font-size: 13px; }
+QPushButton:hover { background: #565a73; }
+QPushButton:checked { background: #bd93f9; color: #21222c; font-weight: bold; }
+QPushButton:disabled { color: #8a8ea3; }
+QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #b6bfdb; border-radius: 4px; }
+QCheckBox::indicator:checked { background: #bd93f9; border-color: #bd93f9; }
+"""
 
 
 def is_careful(*names):

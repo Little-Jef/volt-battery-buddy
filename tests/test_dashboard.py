@@ -79,12 +79,6 @@ class DashboardTest(unittest.TestCase):
             self.panel.refresh_system()
             self.assertIn("1 completed focus sessions", self.panel.summary.text())
 
-    def test_overview_opens_battery_settings(self):
-        callback = mock.Mock()
-        self.panel.battery_settings.connect(callback)
-        self.panel.battery_button.click()
-        callback.assert_called_once()
-
     def test_overview_portrait_renders(self):
         self.panel.show()
         portrait = self.panel.findChild(Portrait)
