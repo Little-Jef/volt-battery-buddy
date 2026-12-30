@@ -11,8 +11,6 @@ Volt is a little bat who lives on your Linux desktop. He sits on your windows, k
 
 **[Install](#install)** · **[Guide](docs/GUIDE.md)** · **[Privacy](docs/PRIVACY.md)** · **[Help Volt](CONTRIBUTING.md)**
 
-> This page describes the development version. The [latest release](https://github.com/Little-Jef/volt-desktop-buddy/releases/latest) may not have the dashboard, games and newer tools yet.
-
 ## What he does
 
 **Keeps you company.** He lands on the window you're using, rides along when you move it, and falls off if you yank it. Pet him, feed him, play fetch or ask for a trick. He has moods, remembers your time together, and has a wardrobe to discover.

@@ -96,7 +96,7 @@ python3 docs/make_pictures.py           # redraw the pictures in the docs (needs
 python3 docs/make_pictures.py windows   # only the dashboard and menu
 python3 docs/make_icon.py               # redraw his icon
 sh packaging/make_deb.sh                # build the .deb into dist/
-sh packaging/make_release.sh 2.2.0      # pack a whole release into dist/
+sh packaging/make_release.sh 3.0.0      # pack a whole release into dist/
 ./volt say "Hello there"                # the volt command, from a checkout
 ```
 

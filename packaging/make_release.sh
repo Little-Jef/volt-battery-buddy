@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs the current commit into dist/, as a .tar.gz and a .deb.  Usage: sh packaging/make_release.sh 2.2.0
+# Packs the current commit into dist/, as a .tar.gz and a .deb.  Usage: sh packaging/make_release.sh 3.0.0
 set -e
 [ -n "$1" ] || { sed -n 2p "$0"; exit 1; }
 cd "$(dirname "$0")/.."

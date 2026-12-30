@@ -1,5 +1,7 @@
 Volt has grown up, and so has his name: he's now **Volt Desktop Buddy**. He still sits on your windows and looks after your battery, but now he also has a dashboard, games, a wardrobe and tools to help you through the day.
 
+See him in action: download `volt-desktop-buddy.mp4` below. It has sound.
+
 ## New
 
 - **A dashboard.** Click him to see his mood, your tasks and reminders, your battery and how busy the computer is.
