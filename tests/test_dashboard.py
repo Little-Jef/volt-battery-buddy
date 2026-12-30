@@ -1,10 +1,12 @@
 """Companion productivity and metric behavior on a pretend desktop."""
-import os
 import csv
+import os
+import shutil
 import sqlite3
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, datetime
 from pathlib import Path
@@ -14,13 +16,17 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from PyQt6.QtCore import QByteArray, QProcess
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QByteArray, QParallelAnimationGroup, QProcess, Qt, QTimer
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QFileDialog
 
+from volt_buddy.dashboard import widgets
 from volt_buddy.dashboard import window as dashboard_window
 from volt_buddy.dashboard.data import Store
 from volt_buddy.dashboard.metrics import Sampler
+from volt_buddy.dashboard.pages import system, wardrobe
+from volt_buddy.dashboard.style import volt_face_icon
+from volt_buddy.dashboard.widgets import Portrait
 from volt_buddy.power import battery
 from volt_buddy.wayland import native
 
@@ -37,10 +43,10 @@ class CompanionPanelTest(unittest.TestCase):
         self.patch = mock.patch.object(battery, "SETTINGS", path / "settings.json")
         self.patch.start()
         self.addCleanup(self.patch.stop)
-        backlights = mock.patch.object(dashboard_window, "BACKLIGHTS", path / "backlights")
+        backlights = mock.patch.object(system, "BACKLIGHTS", path / "backlights")
         backlights.start()
         self.addCleanup(backlights.stop)
-        with mock.patch.object(dashboard_window.QTimer, "singleShot"):
+        with mock.patch.object(QTimer, "singleShot"):
             self.panel = dashboard_window.CompanionPanel(
                 self.store, {}, lambda: None,
                 lambda: {"percent": 55, "status": "Discharging"}, lambda: False)
@@ -62,7 +68,7 @@ class CompanionPanelTest(unittest.TestCase):
 
     def test_summary_advances_when_local_day_changes(self):
         second = date(2026, 1, 2)
-        noon = dashboard_window.time.mktime(datetime(2026, 1, 2, 12).timetuple())
+        noon = time.mktime(datetime(2026, 1, 2, 12).timetuple())
         self.store.record_focus("tomorrow", noon)
         self.panel.show()
         with mock.patch.object(dashboard_window, "date", wraps=date) as calendar:
@@ -81,14 +87,14 @@ class CompanionPanelTest(unittest.TestCase):
 
     def test_overview_portrait_renders(self):
         self.panel.show()
-        portrait = self.panel.findChild(dashboard_window.Portrait)
+        portrait = self.panel.findChild(Portrait)
         image = portrait.grab().toImage()
         colors = {image.pixel(x, y) for x in range(0, image.width(), 4)
                   for y in range(0, image.height(), 4)}
         self.assertGreater(len(colors), 5)
 
     def test_dashboard_face_loads(self):
-        self.assertFalse(dashboard_window.volt_face_icon().isNull())
+        self.assertFalse(volt_face_icon().isNull())
 
     def test_grumpy_portrait_stays_grumpy_when_volt_is_resting(self):
         self.panel.portrait.sync({}, "grumpy", asleep=True)
@@ -102,7 +108,7 @@ class CompanionPanelTest(unittest.TestCase):
         self.panel.show()
         self.assertIn("55.0%", self.panel.overview.text())
         self.panel.navigation.setFocus()
-        QTest.keyClick(self.panel.navigation, dashboard_window.Qt.Key.Key_Down)
+        QTest.keyClick(self.panel.navigation, Qt.Key.Key_Down)
         self.assertEqual(self.panel.page_title.text(), "Productivity")
         self.assertEqual(self.panel.tabs.currentIndex(), 1)
 
@@ -110,31 +116,31 @@ class CompanionPanelTest(unittest.TestCase):
         self.panel.set_focus_countdown(24 * 60 + 9)
         self.assertEqual(self.panel.focus_countdown.current.text(), "24:09")
         self.assertEqual(self.panel.focus_countdown.animation.state(),
-                         dashboard_window.QParallelAnimationGroup.State.Running)
+                         QParallelAnimationGroup.State.Running)
         QTest.qWait(300)
         self.panel.set_focus_countdown(5 * 60)
         self.assertEqual(self.panel.focus_countdown.current.text(), "05:00")
         self.assertEqual(self.panel.focus_countdown.animation.state(),
-                         dashboard_window.QParallelAnimationGroup.State.Running)
+                         QParallelAnimationGroup.State.Running)
 
     def test_screen_sleep_countdown_can_restart_and_cancel(self):
         action = mock.Mock(return_value=True)
         self.assertFalse(self.panel.screen_sleep_start.isEnabled())
         self.panel.set_screen_sleep_action(action)
         self.panel.screen_sleep_minutes.setValue(2)
-        with mock.patch.object(dashboard_window.time, "monotonic", return_value=100):
+        with mock.patch.object(time, "monotonic", return_value=100):
             self.panel.screen_sleep_start.click()
-        with mock.patch.object(dashboard_window.time, "monotonic", return_value=130):
+        with mock.patch.object(time, "monotonic", return_value=130):
             self.panel.update_screen_sleep()
             self.assertEqual(self.panel.screen_sleep_status.text(), "Screen sleeps in 1:30")
             self.panel.screen_sleep_minutes.setValue(1)
             self.panel.screen_sleep_start.click()
         self.panel.hide()
-        with mock.patch.object(dashboard_window.time, "monotonic", return_value=189):
+        with mock.patch.object(time, "monotonic", return_value=189):
             self.panel.update_screen_sleep()
         action.assert_not_called()
         self.panel.screen_sleep_cancel.click()
-        with mock.patch.object(dashboard_window.time, "monotonic", return_value=200):
+        with mock.patch.object(time, "monotonic", return_value=200):
             self.panel.update_screen_sleep()
         action.assert_not_called()
         self.assertFalse(self.panel.screen_sleep_timer.isActive())
@@ -144,10 +150,10 @@ class CompanionPanelTest(unittest.TestCase):
             with self.subTest(success=success):
                 action = mock.Mock(return_value=success)
                 self.panel.set_screen_sleep_action(action)
-                with mock.patch.object(dashboard_window.time, "monotonic", return_value=100):
+                with mock.patch.object(time, "monotonic", return_value=100):
                     self.panel.screen_sleep_minutes.setValue(1)
                     self.panel.screen_sleep_start.click()
-                with mock.patch.object(dashboard_window.time, "monotonic", return_value=160):
+                with mock.patch.object(time, "monotonic", return_value=160):
                     self.panel.update_screen_sleep()
                     self.panel.update_screen_sleep()
                 action.assert_called_once_with()
@@ -160,11 +166,11 @@ class CompanionPanelTest(unittest.TestCase):
                     self.panel.error_alert.close()
 
     def test_brightness_slider_reads_backlight_and_sets_latest_value(self):
-        device = dashboard_window.BACKLIGHTS / "panel0"
+        device = system.BACKLIGHTS / "panel0"
         device.mkdir(parents=True)
         (device / "brightness").write_text("400")
         (device / "max_brightness").write_text("1000")
-        with mock.patch.object(dashboard_window.shutil, "which", return_value="/usr/bin/gdbus"):
+        with mock.patch.object(shutil, "which", return_value="/usr/bin/gdbus"):
             self.panel.setup_brightness()
         self.assertTrue(self.panel.brightness_slider.isEnabled())
         self.assertEqual(self.panel.brightness_slider.value(), 40)
@@ -184,11 +190,11 @@ class CompanionPanelTest(unittest.TestCase):
         self.assertEqual(self.panel.brightness_slider.value(), 60)
 
     def test_brightness_failure_restores_reading_and_reports_error(self):
-        device = dashboard_window.BACKLIGHTS / "panel0"
+        device = system.BACKLIGHTS / "panel0"
         device.mkdir(parents=True)
         (device / "brightness").write_text("5")
         (device / "max_brightness").write_text("100")
-        with mock.patch.object(dashboard_window.shutil, "which", return_value="/usr/bin/gdbus"):
+        with mock.patch.object(shutil, "which", return_value="/usr/bin/gdbus"):
             self.panel.setup_brightness()
         self.panel.brightness_slider.setValue(1)
         with mock.patch.object(self.panel.brightness_process, "start") as start:
@@ -202,11 +208,11 @@ class CompanionPanelTest(unittest.TestCase):
         self.panel.error_alert.close()
 
     def test_brightness_unavailable_without_backlight_or_gdbus(self):
-        with mock.patch.object(dashboard_window.shutil, "which", return_value="/usr/bin/gdbus"):
+        with mock.patch.object(shutil, "which", return_value="/usr/bin/gdbus"):
             self.panel.setup_brightness()
         self.assertFalse(self.panel.brightness_slider.isEnabled())
         self.assertIn("No readable", self.panel.brightness_status.text())
-        with mock.patch.object(dashboard_window.shutil, "which", return_value=None):
+        with mock.patch.object(shutil, "which", return_value=None):
             self.panel.setup_brightness()
         self.assertIn("gdbus", self.panel.brightness_status.text())
 
@@ -298,12 +304,13 @@ class CompanionPanelTest(unittest.TestCase):
         self.panel.show()
         button = self.panel.wardrobe_buttons["explorer"]
         button.setFocus()
-        QTest.keyClick(button, dashboard_window.Qt.Key.Key_Space)
+        QTest.keyClick(button, Qt.Key.Key_Space)
         picked.assert_called_once_with("explorer")
 
     def test_holiday_preview_updates_when_the_season_changes(self):
         self.panel.set_actions_enabled(True)
-        with mock.patch.object(dashboard_window, "date", wraps=date) as calendar:
+        with mock.patch.object(wardrobe, "date", wraps=date) as calendar, \
+                mock.patch.object(widgets, "date", calendar):
             calendar.today.return_value = date(2026, 6, 1)
             self.panel.update_wardrobe({"unlocks": []})
             previous_icon = self.panel.wardrobe_buttons["auto"].icon().cacheKey()
@@ -335,7 +342,7 @@ class CompanionPanelTest(unittest.TestCase):
             reopened = Store(path)
             try:
                 self.assertEqual(reopened.due_reminders(), [])
-                self.assertEqual(reopened.due_reminders(dashboard_window.time.time() + 601)[0][0], reminder)
+                self.assertEqual(reopened.due_reminders(time.time() + 601)[0][0], reminder)
             finally:
                 reopened.close()
             notify.assert_called_once_with("Break")
@@ -395,7 +402,7 @@ class CompanionPanelTest(unittest.TestCase):
         values = dict(cpu=10, memory=20, memory_total=40, temperature=None,
                       disk_free=30, disk_total=50, network="Home",
                       received=4, sent=5, battery=55, connectivity="Interface up")
-        with mock.patch.object(dashboard_window.time, "time", side_effect=[301, 599]):
+        with mock.patch.object(time, "time", side_effect=[301, 599]):
             self.panel.save_sample((self.panel.sampler, values))
             self.panel.save_sample((self.panel.sampler, values))
         samples = self.store.samples(0)
@@ -403,9 +410,9 @@ class CompanionPanelTest(unittest.TestCase):
         self.assertEqual((samples[0][0], samples[0][6], samples[0][7]), (300, 8, 10))
 
     def test_export_contains_network_history_and_is_private(self):
-        self.store.save_sample(dashboard_window.time.time(), 1, 2, None, 3, "Private name", 4, 5)
+        self.store.save_sample(time.time(), 1, 2, None, 3, "Private name", 4, 5)
         path = Path(self.folder.name) / "history.csv"
-        with mock.patch.object(dashboard_window.QFileDialog, "getSaveFileName", return_value=(str(path), "")):
+        with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")):
             self.panel.export_history()
         with path.open(newline="") as file:
             rows = list(csv.reader(file))
@@ -422,14 +429,14 @@ class CompanionPanelTest(unittest.TestCase):
 
     def test_desktop_notifications_can_be_disabled(self):
         self.panel.set_reminder_notifications(False)
-        with mock.patch.object(dashboard_window.shutil, "which") as which:
+        with mock.patch.object(shutil, "which") as which:
             self.panel.notify("Break")
         which.assert_not_called()
 
     def test_disk_alert_is_opt_in_and_rate_limited(self):
         low_disk = SimpleNamespace(total=100 * 2**30, free=2 * 2**30)
-        with mock.patch.object(dashboard_window.shutil, "disk_usage", return_value=low_disk), \
-                mock.patch.object(dashboard_window.time, "monotonic") as clock:
+        with mock.patch.object(shutil, "disk_usage", return_value=low_disk), \
+                mock.patch.object(time, "monotonic") as clock:
             clock.return_value = 100
             self.panel.check_disk_alert()
             self.assertIsNone(self.panel.disk_alert)
@@ -448,7 +455,7 @@ class CompanionPanelTest(unittest.TestCase):
         self.panel.settings["disk_alerts"] = True
         healthy = SimpleNamespace(total=100 * 2**30, free=10 * 2**30)
         low = SimpleNamespace(total=100 * 2**30, free=2 * 2**30)
-        with mock.patch.object(dashboard_window.shutil, "disk_usage", return_value=healthy) as usage:
+        with mock.patch.object(shutil, "disk_usage", return_value=healthy) as usage:
             self.panel.check_disk_alert()
             usage.return_value = low
             self.panel.locked = lambda: True
@@ -460,7 +467,7 @@ class CompanionPanelTest(unittest.TestCase):
 
     def test_failed_notification_process_keeps_in_app_reminder(self):
         self.store.add_reminder("Break", 1)
-        with mock.patch.object(dashboard_window.shutil, "which", return_value="/bin/false"):
+        with mock.patch.object(shutil, "which", return_value="/bin/false"):
             self.panel.check_reminders()
             for _ in range(50):
                 if not self.panel.notifications:
@@ -483,7 +490,7 @@ class NativeCompanionTest(unittest.TestCase):
             mock.patch.object(battery, "SETTINGS", path / "settings.json"),
             mock.patch.object(battery, "read", return_value={"percent": 55, "status": "Discharging"}),
             mock.patch.object(native, "Senses"),
-            mock.patch.object(dashboard_window.QTimer, "singleShot"),
+            mock.patch.object(QTimer, "singleShot"),
         ]
         for patch in self.patches:
             patch.start()
@@ -499,7 +506,7 @@ class NativeCompanionTest(unittest.TestCase):
         self.native.stop_focus()
         self.assertEqual(self.native.store.summary(0, 10**12)[0], 0)
         self.native.start_focus()
-        self.native.session = ("work", "native-focus", native.time.monotonic() - 1)
+        self.native.session = ("work", "native-focus", time.monotonic() - 1)
         self.native.check_focus()
         self.native.check_focus()
         self.assertEqual(self.native.store.summary(0, 10**12)[0], 1)
@@ -508,15 +515,15 @@ class NativeCompanionTest(unittest.TestCase):
         self.assertFalse(self.native.panel.screen_sleep_start.isEnabled())
 
     def test_native_focus_countdown_ticks_in_minutes_and_seconds(self):
-        with mock.patch.object(native.time, "monotonic", return_value=100):
+        with mock.patch.object(time, "monotonic", return_value=100):
             self.native.start_focus()
-        with mock.patch.object(native.time, "monotonic", return_value=101):
+        with mock.patch.object(time, "monotonic", return_value=101):
             self.native.check_focus()
         self.assertEqual(self.native.panel.focus_countdown.current.text(), "24:59")
 
     def test_focus_waits_until_unlock_and_drops_inflight_history(self):
         self.native.start_focus()
-        self.native.session = ("work", "locked-focus", native.time.monotonic() - 1)
+        self.native.session = ("work", "locked-focus", time.monotonic() - 1)
         previous = self.native.panel.sampler
         self.native.set_locked(True)
         self.native.check_focus()
@@ -527,14 +534,14 @@ class NativeCompanionTest(unittest.TestCase):
         self.assertEqual(self.native.store.summary(0, 10**12)[0], 1)
 
     def test_native_pet_requires_capability_discovery(self):
-        with mock.patch.object(native.shutil, "which", return_value=None):
+        with mock.patch.object(shutil, "which", return_value=None):
             self.native.toggle_pet()
         self.assertIsNone(self.native.overlay)
         self.assertIn("wayland-info", self.native.panel.error_alert.text())
         self.native.panel.error_alert.close()
 
     def test_native_pet_probe_start_failure_is_reported(self):
-        with mock.patch.object(native.shutil, "which",
+        with mock.patch.object(shutil, "which",
                                return_value=str(Path(self.folder.name) / "missing-wayland-info")):
             self.native.toggle_pet()
             for _ in range(50):
