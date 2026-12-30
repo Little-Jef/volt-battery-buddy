@@ -47,6 +47,7 @@ class BatteryPage:
             row.addLayout(column, 1)
         box.addLayout(row)
         self.story = QLabel(" ", objectName="dim")
+        self.story.setWordWrap(True)
         box.addWidget(self.story)
 
         limits = [(name, LIMIT_NAMES[name]) for name in battery_limit.options()]
@@ -60,6 +61,7 @@ class BatteryPage:
         else:
             tip = "Plugged in a lot? Stopping at 80% helps your battery last longer."
         self.tip = QLabel(tip, objectName="dim")
+        self.tip.setWordWrap(True)
         box.addWidget(self.tip)
         self.limits = Choice(self, limits, None, self.run_helper)
         self.mode_buttons = self.limits.buttons
