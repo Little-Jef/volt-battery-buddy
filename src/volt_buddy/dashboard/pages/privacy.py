@@ -17,15 +17,19 @@ class PrivacyPage:
         box = QVBoxLayout(page)
         box.setContentsMargins(0, 0, 4, 0)
         frame, content = self.card(
-            "Local history", "System and network history stays on this computer and is pruned "
-            "after 30 days while Volt runs. It can include connection names. Battery health "
-            "readings are stored separately and do not expire automatically. "
+            "Local history", "Everything stays on this computer. System history is off until you "
+            "turn it on, includes the names of your networks, and is kept for up to 30 days. "
+            "Battery health is one reading a day, kept until you delete it. "
             "Volt does not track apps or websites.")
         self.recording = QCheckBox("Record system and network history",
-                                   checked=self.settings.get("record_history", True))
+                                   checked=self.settings.get("record_history", False))
         self.recording.toggled.connect(self.set_recording)
         content.addWidget(self.recording)
-        clear = QPushButton("Delete system and network history")
+        self.health_recording = QCheckBox("Record battery health once a day",
+                                          checked=self.settings.get("record_health", True))
+        self.health_recording.toggled.connect(self.set_health_recording)
+        content.addWidget(self.health_recording)
+        clear = QPushButton("Delete system and battery health history")
         clear.clicked.connect(self.confirm_clear)
         content.addWidget(clear, alignment=Qt.AlignmentFlag.AlignLeft)
         export = QPushButton("Export recorded system history as CSV")
@@ -38,20 +42,32 @@ class PrivacyPage:
         box.addStretch()
         return page
 
-    def set_recording(self, enabled):
-        previous = self.settings.get("record_history", True)
-        self.settings["record_history"] = enabled
+    def save_choice(self, name, tick, before, now):
+        """Save a tick box, or put it back and return False if that didn't work."""
+        self.settings[name] = now
         try:
             battery.save_settings(self.settings)
         except OSError as error:
-            self.settings["record_history"] = previous
-            self.recording.blockSignals(True)
-            self.recording.setChecked(previous)
-            self.recording.blockSignals(False)
+            self.settings[name] = before
+            tick.blockSignals(True)
+            tick.setChecked(before)
+            tick.blockSignals(False)
             self.status.setText(f"Could not save the history setting: {error}")
-            return
-        self.reset_sampling()
-        self.status.setText("History recording is on." if enabled else "History recording is paused.")
+            return False
+        return True
+
+    def set_recording(self, enabled):
+        before = self.settings.get("record_history", False)
+        if self.save_choice("record_history", self.recording, before, enabled):
+            self.reset_sampling()
+            self.status.setText("System history is on." if enabled else "System history is off.")
+            self.refresh_system()
+
+    def set_health_recording(self, enabled):
+        before = self.settings.get("record_health", True)
+        if self.save_choice("record_health", self.health_recording, before, enabled):
+            self.status.setText("Battery health recording is on." if enabled
+                                else "Battery health recording is off.")
 
     def confirm_clear(self):
         if QMessageBox.question(self, "Delete history", "Delete Volt's system, network and battery "

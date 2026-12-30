@@ -71,6 +71,11 @@ QLineEdit:focus, QDateTimeEdit:focus, QListWidget:focus { border-color: #bca3f4;
 QListWidget#dataList::item { padding: 6px; border-radius: 5px; }
 QListWidget#dataList::item:selected { background: #4a3f60; }
 QCheckBox { spacing: 9px; padding: 3px 0; }
+QCheckBox::indicator { width: 14px; height: 14px; background: #14131d; border: 1px solid #8a849f;
+                       border-radius: 4px; }
+QCheckBox::indicator:hover, QCheckBox:focus::indicator { border-color: #d2baff; }
+QCheckBox::indicator:checked { background: #bca3f4; border-color: #bca3f4; }
+QCheckBox::indicator:disabled { border-color: #45414f; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 0; }
 QScrollBar::handle:vertical { background: #515366; border-radius: 4px; min-height: 28px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }

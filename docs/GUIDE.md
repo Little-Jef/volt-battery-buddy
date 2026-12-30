@@ -86,7 +86,7 @@ For any other length, use `volt focus 50` in a terminal.
 
 **Computer** shows what's busy right now.
 
-**System** shows processor, memory, temperature, free space and your network, with averages from [his recorded history](PRIVACY.md#system-history). "One interface up" means you're on a network, not that the internet works, and the network name is the last one he recorded. You can also:
+**System** shows processor, memory, temperature, free space and your network, with averages from [system history](PRIVACY.md#system-history) if you've turned that on. "One interface up" means you're on a network, not that the internet works, and the network name is the last one in that history. You can also:
 
 - **Change the brightness** of the built-in screen, if your system allows it. It doesn't work with external monitors, and needs `gdbus`. With more than one built-in backlight, he uses the first by name.
 - **Get a warning when your disk is nearly full:** less than 5% and no more than 5 GiB free in your home folder. It's off at first, shows up at most once an hour, and not in quiet mode or while the screen is locked.

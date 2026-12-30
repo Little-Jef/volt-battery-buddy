@@ -262,7 +262,7 @@ class SystemPage:
             self.sample_timer.stop()
             self.report_error(f"System history cleanup stopped: {error}")
             return
-        if not self.settings.get("record_history", True) or self.locked():
+        if not self.settings.get("record_history", False) or self.locked():
             self.sampler = Sampler()
             return
         if self.sampling:
@@ -288,7 +288,7 @@ class SystemPage:
         if self.closing.is_set():
             return
         sampler, values = result
-        if sampler is not self.sampler or not self.settings.get("record_history", True) or self.locked():
+        if sampler is not self.sampler or not self.settings.get("record_history", False) or self.locked():
             return
         if isinstance(values, (OSError, ValueError)):
             self.sample_timer.stop()

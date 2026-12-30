@@ -17,14 +17,14 @@ System services he uses, such as desktop notifications, may keep their own recor
 | `settings.json` | Your settings, and your choices on the night checklist | Until you delete it |
 | `mind.json` | His mood, counts of cuddles, treats and games, the days you visited, and outfits you've earned | Until you delete it |
 | `companion.sqlite3` | Tasks, reminders and finished focus sessions | Until you delete them |
-| `companion.sqlite3` | System history, described below | Up to 30 days |
-| `health.csv` | Battery health readings | Until you delete the history |
+| `companion.sqlite3` | System history, if you turn it on | Up to 30 days |
+| `health.csv` | One battery health reading a day | Until you delete the history |
 
 Only your user account can open the database, and the file the `volt` command uses to reach him.
 
 ## System history
 
-**This is on by default.** While Volt is running, about every five minutes, he records:
+**This is off until you turn it on,** under **History & privacy** in the dashboard. While it's on and Volt is running, he records about every five minutes:
 
 - processor and memory use, and the processor's temperature
 - free space in your home folder
@@ -37,7 +37,8 @@ He stops recording when he notices the screen is off or locked. Not every deskto
 
 Under **History & privacy** in the dashboard you can:
 
-- **Pause it.** This also pauses the battery health readings.
+- **Turn it on or off.** Turning it off keeps what's already recorded, which still goes away after 30 days.
+- **Turn the battery health readings on or off.** They're separate, and on by default, because the Health chart needs them.
 - **Delete it,** including the battery health readings. Your tasks, reminders, focus sessions, settings and his memories stay.
 - **Export it** as a CSV file. Exports can contain network names, and deleting the history doesn't delete them.
 

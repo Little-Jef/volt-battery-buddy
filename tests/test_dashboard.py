@@ -389,7 +389,27 @@ class CompanionPanelTest(unittest.TestCase):
             self.assertFalse(battery.HEALTH_LOG.exists())
         self.assertEqual(self.store.samples(0), [])
 
+    def test_system_history_is_off_until_you_turn_it_on(self):
+        self.panel.show()
+        values = dict(cpu=10, memory=20, memory_total=40, temperature=None,
+                      disk_free=30, disk_total=50, network="Private",
+                      received=4, sent=5, battery=55, connectivity="Interface up")
+        self.assertFalse(self.panel.recording.isChecked())
+        self.assertIn("off", self.panel.history.text())
+        with mock.patch.object(system.threading, "Thread") as thread:
+            self.panel.sample()
+            thread.assert_not_called()
+            self.panel.save_sample((self.panel.sampler, values))
+            self.assertEqual(self.store.samples(0), [])
+            self.panel.recording.click()
+            self.assertTrue(battery.load_settings()["record_history"])
+            self.panel.sample()
+            thread.assert_called_once()
+        self.panel.save_sample((self.panel.sampler, values))
+        self.assertEqual(len(self.store.samples(0)), 1)
+
     def test_capacity_data_does_not_change_persisted_sample_format(self):
+        self.panel.settings["record_history"] = True
         values = dict(cpu=10, memory=20, memory_total=40, temperature=None,
                       disk_free=30, disk_total=50, network="Private",
                       received=4, sent=5, battery=55, connectivity="Interface up")
@@ -399,6 +419,7 @@ class CompanionPanelTest(unittest.TestCase):
         self.assertEqual((values["memory_total"], values["disk_total"]), (40, 50))
 
     def test_repeated_samples_in_five_minutes_share_one_bucket(self):
+        self.panel.settings["record_history"] = True
         values = dict(cpu=10, memory=20, memory_total=40, temperature=None,
                       disk_free=30, disk_total=50, network="Home",
                       received=4, sent=5, battery=55, connectivity="Interface up")

@@ -292,6 +292,15 @@ class BatteryTest(VoltCase):
         self.assertEqual(volt.panel.mode_buttons, {})
         self.assertNotIn("belly", volt.queue)
 
+    def test_battery_health_is_recorded_separately_from_system_history(self):
+        self.assertFalse(self.volt.settings.get("record_history", False))
+        for wanted in (True, False):
+            with self.subTest(wanted=wanted), mock.patch.object(battery, "log_health") as log:
+                self.volt.companion.health_recording.setChecked(wanted)
+                self.volt.next_log = 0
+                self.volt.sense()
+                self.assertEqual(log.called, wanted)
+
     def test_battery_story(self):
         now = 1_800_000_000
         points = [(now - 9000, 70, 1), (now - 7000, 80, 1), (now - 3600, 80, 2),

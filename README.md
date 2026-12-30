@@ -91,7 +91,7 @@ His memories stay in `~/.local/share/battery-buddy`. Delete that folder too if y
 
 Volt never connects to the internet, and doesn't record what you type, the websites you visit or the apps you use.
 
-**He does keep a system history on your computer, and it's on by default.** Every five minutes or so he notes things like processor use, battery level and the name of your network, and keeps them for up to 30 days. You can pause, delete or export it under **History & privacy**. [Everything he stores](docs/PRIVACY.md)
+If you turn on **system history**, he also notes things like processor use, battery level and the name of your network every five minutes or so, and keeps them on your computer for up to 30 days. It's off until you choose it, under **History & privacy**. [Everything he stores](docs/PRIVACY.md)
 
 ## Help Volt
 

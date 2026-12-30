@@ -386,6 +386,9 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
             readings = [row[index] for row in samples if row[index] is not None]
             return self.value(sum(readings) / len(readings), unit, scale) if readings else "Unavailable"
 
+        if not samples and not self.settings.get("record_history", False):
+            self.history.setText("System history is off. You can turn it on under History & privacy.")
+            return
         self.history.setText(f"Local history: {len(samples)} samples over up to 30 days.\n"
                              f"Sample averages — CPU: {average(1, '%')}   "
                              f"Memory: {average(2, ' GiB', 2**30)}   "

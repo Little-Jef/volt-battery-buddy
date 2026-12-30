@@ -5,7 +5,7 @@ Most changes only need the steps in [CONTRIBUTING.md](../CONTRIBUTING.md#3-run-t
 ## Stored data
 
 The companion uses SQLite in the existing user data folder. System samples,
-including connection names, are enabled by default and pruned after 30 days
+including connection names, are off by default and pruned after 30 days
 while Volt runs; tasks, reminders and completed focus sessions have separate
 lifetimes. Do not collect application or website history. Keep history pause and
 deletion behavior consistent, including Volt's separate battery-health CSV.

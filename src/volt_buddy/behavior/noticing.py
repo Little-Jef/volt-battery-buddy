@@ -52,7 +52,7 @@ class Noticing:
         self.feel_heat()
         if self.clock >= self.next_log:
             self.next_log = self.clock + 600
-            if self.info["health"] and self.settings.get("record_history", True):
+            if self.info["health"] and self.settings.get("record_health", True):
                 battery.log_health(self.info["health"])
             self.mind.pass_time(time.time())
             self.mind.changed = True
