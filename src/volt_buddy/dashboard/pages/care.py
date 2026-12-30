@@ -72,7 +72,7 @@ class CarePage:
         for index, (text, action) in enumerate((
                 ("◫  Fetch a toy", "fetch"), ("◫  Keyboard fetch", "fetch_keyboard"),
                 ("○  Pop bubbles", "bubbles"), ("↻  Do a trick", "trick"),
-                ("⌖  Chase my mouse", "chase"))):
+                ("⌖  Chase mouse", "chase"))):
             button = QPushButton(text)
             button.setObjectName("careAction")
             if action == "fetch_keyboard":

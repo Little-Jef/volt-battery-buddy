@@ -37,7 +37,7 @@ QProgressBar#needBar { background: #302d40; border: 0; border-radius: 5px; min-h
                        max-height: 10px; text-align: center; }
 QProgressBar#needBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                               stop:0 #9a79d1, stop:1 #d0b2ff); border-radius: 5px; }
-QPushButton#careAction { text-align: left; padding: 11px 14px; min-height: 28px; }
+QPushButton#careAction { text-align: left; padding: 11px 10px; min-height: 28px; }
 QPushButton#careAction:checked { border: 1px solid #d2baff; }
 QLabel#careStatus { color: #d4c1f4; background: #29233a; border: 1px solid #443752;
                     border-radius: 9px; padding: 9px 12px; }
