@@ -14,7 +14,7 @@ from PyQt6.QtCore import (
     QTimer,
 )
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
-from PyQt6.QtWidgets import QFrame, QLabel, QWidget
+from PyQt6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from volt_buddy.character import outfits
 from volt_buddy.character.prop import paint_trick_effects
@@ -261,3 +261,24 @@ class TrickPreview(QWidget):
             paint_trick_effects(painter, self.name, self.progress, self.gentle)
         else:
             self.rig.paint(painter)
+
+
+class Choice(QHBoxLayout):
+    """A row of buttons where one is chosen."""
+
+    def __init__(self, owner, options, chosen, picked):
+        super().__init__()
+        self.group = QButtonGroup(owner)
+        self.buttons = {}
+        for value, name in options:
+            button = QPushButton(name, checkable=True, checked=(value == chosen))
+            button.clicked.connect(lambda _on, v=value: picked(v))
+            self.group.addButton(button)
+            self.buttons[value] = button
+            self.addWidget(button)
+
+    def select(self, value):
+        self.group.setExclusive(False)
+        for key, button in self.buttons.items():
+            button.setChecked(key == value)
+        self.group.setExclusive(True)

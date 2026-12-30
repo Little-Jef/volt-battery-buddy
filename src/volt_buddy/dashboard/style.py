@@ -7,7 +7,7 @@ from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 import volt_buddy
 
 STYLE = """
-QDialog#companion { background: #101019; color: #eef0f8; }
+QDialog#dashboard { background: #101019; color: #eef0f8; }
 QWidget { color: #eef0f8; font-size: 13px; }
 QWidget#sidebar { background: #181725; border-right: 1px solid #312d43; }
 QLabel#brand { color: #f8f2ff; font-size: 25px; font-weight: 800; }
@@ -43,7 +43,7 @@ QLabel#careStatus { color: #d4c1f4; background: #29233a; border: 1px solid #4437
                     border-radius: 9px; padding: 9px 12px; }
 QFrame#hero QLabel { background: transparent; }
 QFrame#hero QLabel#heroPill { background: #534170; }
-QWidget#legacyPage { background: #1d202d; border: 1px solid #303445; border-radius: 12px; }
+QWidget#controlsPage { background: #1d202d; border: 1px solid #303445; border-radius: 12px; }
 QListWidget#navigation { background: transparent; border: 0; outline: 0; padding: 0; }
 QListWidget#navigation::item { color: #b5b9c9; border-radius: 8px; padding: 10px 12px; }
 QListWidget#navigation::item:hover { background: #292b3c; color: #ffffff; }

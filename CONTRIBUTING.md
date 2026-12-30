@@ -53,8 +53,8 @@ XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority} HOME=$(mktemp -d) sh start.sh
 | What Volt does, and when (one file per kind of behavior) | `src/volt_buddy/behavior/` |
 | Starting up, timing, and what he does when he's bored | `src/volt_buddy/buddy.py` |
 | How he looks, moves and feels, his outfits and tricks | `src/volt_buddy/character/` |
-| His right-click menu, battery and settings pages, night checklist | `src/volt_buddy/windows/` |
-| The dashboard (one file per page in `pages/`) | `src/volt_buddy/dashboard/` |
+| His right-click menu and the night checklist | `src/volt_buddy/windows/` |
+| The dashboard, his settings and the battery page (one file per page in `pages/`) | `src/volt_buddy/dashboard/` |
 | What he notices: windows, Wi-Fi, USB, music, the screen | `src/volt_buddy/computer/` |
 | Battery readings and the charge limit | `src/volt_buddy/power/` |
 | The version for Wayland without XWayland | `src/volt_buddy/wayland/` |
@@ -115,12 +115,12 @@ You can also install a checkout as a Python package with [pipx](https://pipx.pyp
 
 All in `src/volt_buddy/character/outfits.py`:
 
-1. Draw it. Things on his head go in `draw_companion_accessory`; add the name to the list in `draw_headwear` too. Clothes go in `draw_body_accessory`. If they cover the bolt on his belly, add their colors to `GARMENT_COLORS`; if not, add the name to the list at the top of `draw_body_accessory`.
+1. Draw it. Things on his head go in `draw_hat`; add the name to the list in `draw_headwear` too. Clothes go in `draw_body_accessory`. If they cover the bolt on his belly, add their colors to `GARMENT_COLORS`; if not, add the name to the list at the top of `draw_body_accessory`.
 2. Add its key and label to `WARDROBE`, and a short description to `STORIES`.
 3. To make people earn it, add it to `MILESTONES`.
 4. For a holiday, add its dates to `for_today`, and what he says to `FESTIVE` in `buddy.py`.
 
-Check it at every size, while he's moving, and with his sign and headphones. Then add it to the names in `test_companion_outfits_draw_details_on_the_body_in_both_rendering_paths` if it has clothes, run `test_outfits.py`, and put a picture in your pull request.
+Check it at every size, while he's moving, and with his sign and headphones. Then add it to the names in `test_outfits_draw_details_on_the_body_in_both_rendering_paths` if it has clothes, run `test_outfits.py`, and put a picture in your pull request.
 
 ### A new trick
 

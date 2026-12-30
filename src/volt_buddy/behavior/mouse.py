@@ -25,8 +25,8 @@ class Mouse:
         self.attention()
         self.click_due = None
         self.held_by = None
-        if self.panel.opened:
-            self.panel.pop_close()
+        if self.dashboard.opened:
+            self.dashboard.hide()
         if self.state in ("stand", "walk"):
             self.feel_event("trick")
         self.do_trick()

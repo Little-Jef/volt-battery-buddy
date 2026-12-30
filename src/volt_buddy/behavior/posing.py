@@ -19,10 +19,10 @@ class Posing:
         """Pick a mood and joint targets for whatever is going on."""
         rig, info = self.rig, self.info
         feeling = self.feeling
-        if feeling != self.last_companion_mood:
-            self.last_companion_mood = feeling
-            if self.companion is not None and self.companion.isVisible():
-                self.companion.refresh_system()
+        if feeling != self.last_shown_mood:
+            self.last_shown_mood = feeling
+            if self.dashboard.isVisible():
+                self.dashboard.refresh_system()
         plugged = info["plugged"]
         grounded = (self.state in ("stand", "walk", "sleep")
                     or self.state == "wait" and not self.hovering)
@@ -182,10 +182,10 @@ class Posing:
                 if self.clock > self.next_heart:
                     self.next_heart = self.clock + 0.35
                     rig.burst("heart", 1, x=random.choice((-46, 46)), y=-88)
-            elif self.panel.opened and not self.act:
+            elif self.dashboard.opened and not self.act:
                 mood = "worried" if low else "happy"
-                if self.panel.chart.hover:
-                    self.point_at_panel(aim)
+                if self.dashboard.chart.hover:
+                    self.point_at_dashboard(aim)
             elif self.bug.isVisible() and self.act in (None, *FIDGETS):
                 near = distance_to(self.bug.spot, self.above(62)) < 190 * self.scale
                 aim.update(hop=9 * abs(math.sin(self.clock * 7)) if near else 0, ear_l=10,
@@ -239,8 +239,8 @@ class Posing:
             self.rig.flap_rate = 3.6
         return "happy"
 
-    def point_at_panel(self, aim):
-        way = 1 if self.panel.geometry().center().x() > self.feet.x() else -1
+    def point_at_dashboard(self, aim):
+        way = 1 if self.dashboard.geometry().center().x() > self.feet.x() else -1
         aim.update(point=way, turn=way * 0.8, tilt=way * 4, swing=-way * 5)
 
     def pose_act(self, aim, mood):
@@ -320,7 +320,7 @@ class Posing:
             return "happy" if t < 0.7 else "bliss"
         if act == "present":
             if t < 0.85:
-                self.point_at_panel(aim)
+                self.point_at_dashboard(aim)
             aim["hop"] = 6 * abs(math.sin(t * math.tau)) * (t < 0.5)
             return "worried" if mood == "worried" else "happy"
         if act == "tada":

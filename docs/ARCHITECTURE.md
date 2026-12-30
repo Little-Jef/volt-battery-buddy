@@ -29,12 +29,13 @@ src/volt_buddy/
     mind.py          mood and memory, saved in mind.json
   windows/         small windows around him
     menu.py          the right-click menu
-    panel.py         battery, computer and settings pages
     night.py         the checklist for the night
   dashboard/       the big window
     window.py        the window itself, and refreshing the pages
     pages/           one file per page
-    widgets.py       portraits, countdown, trick preview
+    widgets.py       portraits, countdown, trick preview, rows of choices
+    readings.py      numbers, gauges and bars that move
+    chart.py         the battery chart
     style.py         colors and icons
     data.py          tasks, reminders and history, in SQLite
     metrics.py       reads processor, memory and network totals
@@ -67,9 +68,9 @@ While standing he can also perform an **act**, a short gesture like stretching. 
 ## How the parts talk
 
 - **Outside events** arrive as Qt signals from `Senses`. `react` queues them, and `REACTIONS` says which matter most.
-- **Windows** emit signals too, and `Buddy.__init__` connects them. Where a window needs to ask Volt something, `Buddy` gives it a function to call, such as `panel.about`. The windows never import `Buddy`.
-- **Settings** are one dictionary, saved as `settings.json`. `Panel.set_option` changes one and saves it, then `Buddy.setting_changed` responds.
-- **The dashboard** is one class, `CompanionPanel`, put together from the classes in `pages/`. It works the same way as `Buddy`.
+- **Windows** emit signals too, and `Buddy.__init__` connects them. Where a window needs to ask Volt something, `Buddy` gives it a function to call, such as `dashboard.origin`. The windows never import `Buddy`.
+- **Settings** are one dictionary, saved as `settings.json`. `Dashboard.set_option` changes one and saves it, then `Buddy.setting_changed` responds.
+- **The dashboard** is one class, `Dashboard`, put together from the classes in `pages/`. It works the same way as `Buddy`. If the saved data can't be opened, he runs with an empty store in memory and hides the pages that need it.
 
 ## Two things to be careful with
 

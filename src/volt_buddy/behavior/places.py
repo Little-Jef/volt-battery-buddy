@@ -144,8 +144,8 @@ class Places:
         self.cancel_game()
         self.interrupt()
         self.bug.hide()
-        if self.panel.opened:
-            self.panel.pop_close()
+        if self.dashboard.opened:
+            self.dashboard.hide()
         self.perch = self.floor()
         self.launch(crouch=False, x=self.corner().x(), then=lambda: self.go("tucked"))
 

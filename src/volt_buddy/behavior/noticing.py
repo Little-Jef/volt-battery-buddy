@@ -57,8 +57,8 @@ class Noticing:
             self.mind.pass_time(time.time())
             self.mind.changed = True
             self.save_mind()
-        if self.panel.opened:
-            self.panel.refresh(self.info)
+        if self.dashboard.opened:
+            self.dashboard.refresh_battery(self.info)
 
     def react(self, name, details=None):
         """Remember an event. He gets to it as soon as he's free."""
@@ -155,8 +155,8 @@ class Noticing:
         if locked:
             self.cancel_game()
             self.cancel_trick()
-        if locked and getattr(self, "companion", None):
-            self.companion.reset_sampling()
+        if locked and getattr(self, "dashboard", None):
+            self.dashboard.reset_sampling()
         if not locked:
             self.timer.setInterval(16)
 
@@ -269,7 +269,7 @@ class Noticing:
         self.away = self.desktop.idle_seconds()
         sleepy = self.away > (NAP_AT_NIGHT if self.night else SLEEP_AFTER)
         resting = self.state == "stand" and self.act in (None, *FIDGETS)
-        if sleepy and resting and not self.panel.opened:
+        if sleepy and resting and not self.dashboard.opened:
             self.cancel_game()
             self.interrupt()
             if self.night and not self.settings.get("stay") and not self.working:
@@ -278,7 +278,7 @@ class Noticing:
             else:
                 self.go("sleep")
         if (self.state not in ("stand", "walk") or self.settings.get("stay")
-                or self.panel.opened or self.act not in (None, *FIDGETS)):
+                or self.dashboard.opened or self.act not in (None, *FIDGETS)):
             return
         if window and window.kind == "other":  # a dialog or menu: stay put
             return

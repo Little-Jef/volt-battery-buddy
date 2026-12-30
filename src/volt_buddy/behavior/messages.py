@@ -85,8 +85,7 @@ class Messages:
                 self.do_trick(name)
                 return
             self.say(message, 4)
-            if self.companion is not None:
-                self.companion.announce(message)
+            self.dashboard.announce(message)
         self.when_landed(perform)
         return True, ""
 

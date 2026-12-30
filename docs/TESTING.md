@@ -4,7 +4,7 @@ Most changes only need the steps in [CONTRIBUTING.md](../CONTRIBUTING.md#3-run-t
 
 ## Stored data
 
-The companion uses SQLite in the existing user data folder. System samples,
+The dashboard keeps its data in SQLite, in `companion.sqlite3` in the existing user data folder. System samples,
 including connection names, are off by default and pruned after 30 days
 while Volt runs; tasks, reminders and completed focus sessions have separate
 lifetimes. Do not collect application or website history. Keep history pause and

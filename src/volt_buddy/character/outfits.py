@@ -308,11 +308,11 @@ def draw_headwear(p, outfit, v, clock, hacking):
                     "gardener", "artist", "dreamer"):
         p.save()
         p.translate(v["turn"] * 4, -25)
-        draw_companion_accessory(p, outfit)
+        draw_hat(p, outfit)
         p.restore()
 
 
-def draw_companion_accessory(p, outfit):
+def draw_hat(p, outfit):
     p.setPen(pen("#514361", 1.4))
     if outfit == "explorer":
         p.setBrush(QColor("#cba769"))

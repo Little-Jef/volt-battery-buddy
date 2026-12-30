@@ -15,30 +15,30 @@ from volt_buddy.power import battery
 class Playing:
     def dashboard_care(self, action):
         _success, message = self.care_action(action)
-        self.companion.announce(message)
-        self.companion.refresh_system()
+        self.dashboard.announce(message)
+        self.dashboard.refresh_system()
 
     def dashboard_play(self, action):
         if action in ("trick", "chase"):
             if self.game is not None or self.locked or self.frozen or not self.isVisible():
-                self.companion.announce("Finish the current game and bring Volt back before playing.")
+                self.dashboard.announce("Finish the current game and bring Volt back before playing.")
             elif action == "chase" and self.hushed:
-                self.companion.announce("Turn off focus or quiet mode before mouse chase.")
+                self.dashboard.announce("Turn off focus or quiet mode before mouse chase.")
             elif self.state not in ("stand", "walk") or (action == "chase" and self.settings.get("stay")):
-                self.companion.announce("Wake Volt first; mouse chase also needs Stay here turned off.")
+                self.dashboard.announce("Wake Volt first; mouse chase also needs Stay here turned off.")
             elif action == "chase":
-                self.panel.pop_close()
+                self.dashboard.hide()
                 self.start_chase()
-                self.companion.game_status.setText("Mouse chase in progress")
-                self.companion.announce("Volt is following your mouse.", self.companion.game_status)
+                self.dashboard.game_status.setText("Mouse chase in progress")
+                self.dashboard.announce("Volt is following your mouse.", self.dashboard.game_status)
             else:
                 self.dashboard_trick("")
             return
         keyboard = action == "fetch_keyboard"
         success, message = self.start_game("fetch" if keyboard else action, keyboard)
-        self.companion.announce(message)
+        self.dashboard.announce(message)
         if success:
-            self.companion.set_game_state("fetch" if keyboard else action)
+            self.dashboard.set_game_state("fetch" if keyboard else action)
 
     def start_chase(self, seconds=9):
         """Follow the mouse around, always staying a polite distance from it."""
@@ -57,7 +57,7 @@ class Playing:
         self.rig.kick(squash=3)
 
     def step_chase(self, dt):
-        if self.panel.opened or self.clock > self.chase_until:
+        if self.dashboard.opened or self.clock > self.chase_until:
             self.fly_back()
             return
         still = self.clock - self.cursor_moved
@@ -159,14 +159,12 @@ class Playing:
 
     def cancel_treat(self):
         if not self.bug.isVisible():
-            if self.companion is not None:
-                self.companion.announce("There is no waiting treat to remove.")
+            self.dashboard.announce("There is no waiting treat to remove.")
             return
         self.bug.hide()
         if self.state == "hunt":
             self.fly_back()
-        if self.companion is not None:
-            self.companion.announce("Treat removed; none was counted.")
+        self.dashboard.announce("Treat removed; none was counted.")
 
     def start_game(self, kind, keyboard=False):
         if self.game is not None:
@@ -249,9 +247,8 @@ class Playing:
         self.recent_interaction = "Recently: you finished a game together."
         self.update_unlocks()
         self.save_mind()
-        if self.companion is not None:
-            self.companion.announce("Game complete! Volt enjoyed playing with you.")
-            self.companion.refresh_system()
+        self.dashboard.announce("Game complete! Volt enjoyed playing with you.")
+        self.dashboard.refresh_system()
         self.say("That was fun!", 4)
         self.rig.burst("heart", 5, y=-88)
 
@@ -262,8 +259,7 @@ class Playing:
             for token in game["tokens"]:
                 token.close()
                 token.deleteLater()
-        if self.companion is not None:
-            self.companion.set_game_state(None)
+        self.dashboard.set_game_state(None)
 
     def cancel_game(self):
         if self.game is None:
@@ -273,8 +269,7 @@ class Playing:
         if fetching:
             self.fly_back()
         self.say("Maybe later!", 3)
-        if self.companion is not None:
-            self.companion.announce("Play stopped; no game was counted.")
+        self.dashboard.announce("Play stopped; no game was counted.")
 
     def step_snack(self, _dt):  # chewing in mid-air
         self.feet += QPointF(0, 0.5 * math.sin(self.clock * 7))

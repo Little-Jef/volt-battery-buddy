@@ -14,8 +14,8 @@ class Bedtime:
         """Show the checklist. Nothing is closed until you press its button."""
         if self.card or self.closing or self.good_night:
             return
-        if self.panel.opened:
-            self.panel.pop_close()
+        if self.dashboard.opened:
+            self.dashboard.hide()
         can_lower = "70" in battery_limit.options() and self.settings.get("limit") != "70"
         self.card = night.NightCard(self.settings, self.desktop, can_lower)
         self.card.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -30,12 +30,12 @@ class Bedtime:
         """The limit goes first, as it needs you there to type a password."""
         if not lower:
             self.close_programs(windows, ending)
-        elif self.panel.job:
+        elif self.dashboard.job:
             self.card.wait("Volt is still checking the limit. Try again in a moment.", False)
         else:
             self.plan = windows, ending
             self.card.wait("Waiting for your password...", True)
-            self.panel.run_helper("70")
+            self.dashboard.run_helper("70")
 
     def limit_lowered(self, worked):
         plan, self.plan = self.plan, None

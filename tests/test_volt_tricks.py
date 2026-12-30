@@ -29,8 +29,8 @@ class VoltTricksTest(VoltCase):
             self.assertEqual((self.volt.rig.whirl, self.volt.rig.toss), (0, 0))
 
     def test_gentler_tricks_setting_is_saved(self):
-        self.assertFalse(self.volt.panel.reduced_motion.isChecked())
-        self.volt.panel.reduced_motion.setChecked(True)
+        self.assertFalse(self.volt.dashboard.reduced_motion.isChecked())
+        self.volt.dashboard.reduced_motion.setChecked(True)
         self.assertTrue(battery.load_settings()["reduced_motion"])
 
     def test_toss_shows_a_prop_without_enabling_the_battery_sign(self):
@@ -47,7 +47,7 @@ class VoltTricksTest(VoltCase):
         self.assertFalse(rig.show_sign)
 
     def test_gentler_tricks_reduce_travel_and_rotation(self):
-        self.volt.panel.reduced_motion.setChecked(True)
+        self.volt.dashboard.reduced_motion.setChecked(True)
         for trick in ("flip", "whirl", "toss", "loop"):
             with self.subTest(trick=trick):
                 self.volt.go("stand")
@@ -80,7 +80,7 @@ class VoltTricksTest(VoltCase):
               mock.patch.object(self.volt, "do_trick") as do_trick):
             request()
             do_trick.assert_not_called()
-        self.assertIn("more room", self.volt.companion.care_message.text())
+        self.assertIn("more room", self.volt.dashboard.care_message.text())
 
     def test_explicit_dashboard_trick_works_during_quiet_and_focus(self):
         self.volt.settings["quiet"] = True
@@ -91,17 +91,17 @@ class VoltTricksTest(VoltCase):
     def test_named_dashboard_trick_reports_busy_game(self):
         self.volt.game = {"kind": "bubbles"}
         self.volt.dashboard_trick("flip")
-        self.assertIn("Finish the current game", self.volt.companion.trick_message.text())
+        self.assertIn("Finish the current game", self.volt.dashboard.trick_message.text())
         self.assertFalse(self.volt.told_trick("flip")[0])
         self.volt.game = None
 
     def test_showcase_performs_the_selected_trick(self):
         area = self.volt.area()
         self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
-        self.volt.companion.trick_list.setCurrentRow(6)
-        self.volt.companion.update_trick_availability()
-        self.assertTrue(self.volt.companion.perform_trick_button.isEnabled())
-        self.volt.companion.perform_trick_button.click()
+        self.volt.dashboard.trick_list.setCurrentRow(6)
+        self.volt.dashboard.update_trick_availability()
+        self.assertTrue(self.volt.dashboard.perform_trick_button.isEnabled())
+        self.volt.dashboard.perform_trick_button.click()
         self.assertEqual((self.volt.state, self.volt.trick), ("trick", "wingdance"))
 
     @unittest.skipUnless(app.platformName() == "xcb" and os.environ.get("VOLT_X11_POINTER_TESTS") == "1",
@@ -111,7 +111,7 @@ class VoltTricksTest(VoltCase):
         self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
         self.volt.open_trick_showcase()
         QTest.qWait(100)
-        panel = self.volt.companion
+        panel = self.volt.dashboard
         panel.trick_list.setFocus()
         QTest.keyClick(panel.trick_list, Qt.Key.Key_End)
         self.assertEqual(panel.selected_trick().name, "swoop")

@@ -2,64 +2,80 @@
 import ctypes
 import gc
 import sys
+import time
 import unittest
 import weakref
 from unittest import mock
 
-from PyQt6.QtWidgets import QLabel, QPushButton
+from PyQt6.QtWidgets import QLabel
 from support import VoltCase  # first, as it finds Volt's code
 
 from volt_buddy import buddy
 from volt_buddy.power import battery
-from volt_buddy.windows import panel
 
 
 class VoltDashboardTest(VoltCase):
-    def test_companion_storage_failure_preserves_existing_buddy(self):
-        with mock.patch.object(buddy, "Store", side_effect=OSError("disk unavailable")), \
-                mock.patch.object(buddy.QTimer, "singleShot"), \
-                mock.patch.object(buddy.QMessageBox, "warning") as warning:
-            volt = buddy.Buddy()
-            volt.timer.stop()
-            self.assertIsNone(volt.companion)
-            self.assertTrue(volt.told("focus")[0])
-            volt.open_companion()
-            warning.assert_called_once()
-            self.assertIn("disk unavailable", warning.call_args.args[2])
-            volt.close()
+    def without_storage(self):
+        """A Volt whose saved data can't be opened."""
+        real = buddy.Store
 
-    def test_companion_initialization_failure_closes_store(self):
-        store = mock.Mock()
+        def store(path):
+            if path is not None:
+                raise OSError("disk unavailable")
+            return real(path)
+
+        with mock.patch.object(buddy, "Store", store), mock.patch.object(buddy.QTimer, "singleShot"):
+            volt = buddy.Buddy()
+        volt.timer.stop()
+        self.addCleanup(volt.close)
+        self.addCleanup(volt.dashboard.close)
+        self.addCleanup(volt.dashboard.shutdown)
+        return volt
+
+    def test_carries_on_when_saved_data_cannot_be_opened(self):
+        volt = self.without_storage()
+        with mock.patch.object(buddy.QMessageBox, "warning") as warning:
+            volt.show_storage_error()
+        self.assertIn("disk unavailable", warning.call_args.args[2])
+        self.assertTrue(volt.told("focus")[0])
+        volt.toggle_dashboard()
+        window = volt.dashboard
+        self.assertTrue(window.isVisible())
+        self.assertIn("disk unavailable", window.status.text())
+        hidden = {window.tabs.tabText(i) for i in range(window.tabs.count())
+                  if window.navigation.item(i).isHidden()}
+        self.assertEqual(hidden, {"Productivity", "Reminders", "History & privacy"})
+        window.show_page("Battery")
+        self.assertTrue(window.chart.isVisible())
+
+    def test_dashboard_failure_closes_the_store_and_tries_without_it(self):
+        store, real = mock.Mock(), buddy.Dashboard
         error = buddy.sqlite3.DatabaseError("bad schema")
-        with mock.patch.object(buddy, "Store", return_value=store), \
-                mock.patch.object(buddy, "CompanionPanel", side_effect=error), \
+        stores = [store, buddy.Store(None)]
+        with mock.patch.object(buddy, "Store", side_effect=stores), \
+                mock.patch.object(buddy, "Dashboard", side_effect=[error, mock.DEFAULT]) as made, \
                 mock.patch.object(buddy.QTimer, "singleShot"):
+            made.return_value = real(stores[1], {}, lambda: None, lambda: dict(self.battery), lambda: False)
             volt = buddy.Buddy()
-            volt.timer.stop()
-            self.assertIsNone(volt.companion)
-            self.assertIsNone(volt.companion_store)
-            self.assertIn("bad schema", volt.companion_error)
-            store.close.assert_called_once()
-            volt.close()
+        volt.timer.stop()
+        store.close.assert_called_once()
+        self.assertIs(volt.store, stores[1])
+        self.assertIn("bad schema", volt.storage_error)
+        self.assertFalse(made.call_args.kwargs["saves"])
+        volt.dashboard.shutdown()
+        volt.close()
 
-    def test_companion_tools_are_accessible_from_panel_header(self):
-        button = next(button for button in self.volt.panel.findChildren(QPushButton)
-                      if button.text() == "Tools")
-        button.click()
-        self.assertTrue(self.volt.companion.isVisible())
-        self.volt.companion.close()
-
-    def test_companion_brand_uses_volt_face_instead_of_ai_star(self):
-        self.volt.open_companion()
-        brand_icons = self.volt.companion.findChildren(QLabel, "brandIcon")
-        brand_labels = self.volt.companion.findChildren(QLabel, "brand")
+    def test_dashboard_brand_uses_volt_face_instead_of_ai_star(self):
+        self.volt.open_dashboard()
+        brand_icons = self.volt.dashboard.findChildren(QLabel, "brandIcon")
+        brand_labels = self.volt.dashboard.findChildren(QLabel, "brand")
         self.assertEqual(len(brand_icons), 1)
         self.assertFalse(brand_icons[0].pixmap().isNull())
         self.assertEqual([label.text() for label in brand_labels], ["VOLT"])
 
     def test_care_play_tab_shows_active_game_state(self):
-        self.volt.open_companion()
-        window = self.volt.companion
+        self.volt.open_dashboard()
+        window = self.volt.dashboard
         window.set_actions_enabled(True)
         window.set_game_state("bubbles")
         self.assertEqual(window.game_status.text(), "Bubble pop in progress")
@@ -70,26 +86,23 @@ class VoltDashboardTest(VoltCase):
         self.assertEqual(window.game_status.text(), "Ready to play")
         self.assertFalse(window.cancel_game_button.isEnabled())
 
-    def test_dashboard_unifies_navigation_and_legacy_controls(self):
-        self.volt.toggle_panel()
-        window, controls = self.volt.companion, self.volt.panel
-        self.assertTrue(window.isVisible())
-        self.assertFalse(controls.isVisible())
-        self.assertTrue(controls.opened)
+    def test_dashboard_opens_moves_between_pages_and_closes(self):
+        self.volt.toggle_dashboard()
+        window = self.volt.dashboard
+        self.assertTrue(window.isVisible() and window.opened)
         window.battery_button.click()
         self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Battery")
-        self.assertTrue(controls.chart.isVisible())
+        self.assertTrue(window.chart.isVisible())
         window.navigation.setCurrentRow(1)
         self.assertEqual(window.page_title.text(), "Productivity")
         self.assertTrue(window.task_text.isVisible())
-        self.volt.toggle_panel()
-        self.assertFalse(window.isVisible())
-        self.assertFalse(controls.opened)
+        self.volt.toggle_dashboard()
+        self.assertFalse(window.isVisible() or window.opened)
 
     def test_battery_chart_fits_history_within_selected_range(self):
-        controls = self.volt.panel
+        controls = self.volt.dashboard
         controls.range = 100
-        with (mock.patch.object(panel.time, "time", return_value=1000),
+        with (mock.patch.object(time, "time", return_value=1000),
               mock.patch.object(battery, "charge_history",
                                 return_value=[[(850, 80), (920, 75)], [(960, 70), (990, 65)]]),
               mock.patch.object(battery, "story", return_value="")):
@@ -101,19 +114,19 @@ class VoltDashboardTest(VoltCase):
         self.assertAlmostEqual(chart.spot(990, 65).x(), chart.plot().right())
 
     def test_dashboard_updates_and_stops_computer_gauges_on_navigation(self):
-        self.volt.open_companion()
-        controls, window = self.volt.panel, self.volt.companion
-        window.navigation.setCurrentRow(controls.companion_pages[1])
-        self.assertTrue(controls.gauge_timer.isActive())
+        self.volt.open_dashboard()
+        window = self.volt.dashboard
+        window.show_page("Computer")
+        self.assertTrue(window.gauge_timer.isActive())
         window.navigation.setCurrentRow(0)
-        self.assertFalse(controls.gauge_timer.isActive())
+        self.assertFalse(window.gauge_timer.isActive())
         window.close()
-        self.assertFalse(controls.opened)
+        self.assertFalse(window.opened)
 
     def test_dashboard_shows_current_volt_mood_memories_and_battery_health(self):
         self.volt.mind.memory.update(joy=0.9, bond=0.4, worn=0.0, pets=7)
-        self.volt.open_companion()
-        window = self.volt.companion
+        self.volt.open_dashboard()
+        window = self.volt.dashboard
         self.assertIn("cheerful", window.mood_badge.text())
         self.assertIn("Good friends", window.friendship.text())
         self.assertIn("7 cuddles", window.memories.text())
@@ -125,13 +138,13 @@ class VoltDashboardTest(VoltCase):
         window.close()
 
     def test_dashboard_stays_stopped_after_shutdown(self):
-        companion = self.volt.companion
-        companion.shutdown()
-        self.assertTrue(companion.closing.is_set())
-        self.assertIsNone(companion.store.db)
-        companion.sample()
-        companion.check_reminders()
-        companion.shutdown()
+        dashboard = self.volt.dashboard
+        dashboard.shutdown()
+        self.assertTrue(dashboard.closing.is_set())
+        self.assertIsNone(dashboard.store.db)
+        dashboard.sample()
+        dashboard.check_reminders()
+        dashboard.shutdown()
 
     def test_throwing_volt_away_in_any_order_is_safe(self):
         """Python can empty the dashboard before Volt is gone, which once crashed the program."""
@@ -147,7 +160,7 @@ class VoltDashboardTest(VoltCase):
                 volt = buddy.Buddy()
                 volt.timer.stop()
                 if dashboard_last:
-                    collect_last(volt.companion)
+                    collect_last(volt.dashboard)
                 if volt_last:
                     collect_last(volt)
                 gone = weakref.ref(volt)

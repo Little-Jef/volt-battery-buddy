@@ -1,4 +1,4 @@
-"""Companion productivity and metric behavior on a pretend desktop."""
+"""The dashboard by itself, on a pretend desktop."""
 import csv
 import os
 import shutil
@@ -33,7 +33,7 @@ from volt_buddy.wayland import native
 app = QApplication.instance() or QApplication([])
 
 
-class CompanionPanelTest(unittest.TestCase):
+class DashboardTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
@@ -47,7 +47,7 @@ class CompanionPanelTest(unittest.TestCase):
         backlights.start()
         self.addCleanup(backlights.stop)
         with mock.patch.object(QTimer, "singleShot"):
-            self.panel = dashboard_window.CompanionPanel(
+            self.panel = dashboard_window.Dashboard(
                 self.store, {}, lambda: None,
                 lambda: {"percent": 55, "status": "Discharging"}, lambda: False)
         self.panel.reminder_timer.stop()
@@ -78,12 +78,6 @@ class CompanionPanelTest(unittest.TestCase):
             calendar.today.return_value = second
             self.panel.refresh_system()
             self.assertIn("1 completed focus sessions", self.panel.summary.text())
-
-    def test_overview_opens_battery_settings(self):
-        callback = mock.Mock()
-        self.panel.battery_settings.connect(callback)
-        self.panel.battery_button.click()
-        callback.assert_called_once()
 
     def test_overview_portrait_renders(self):
         self.panel.show()
@@ -216,7 +210,7 @@ class CompanionPanelTest(unittest.TestCase):
             self.panel.setup_brightness()
         self.assertIn("gdbus", self.panel.brightness_status.text())
 
-    def test_dashboard_distinguishes_unavailable_battery_and_companion_state(self):
+    def test_dashboard_distinguishes_unavailable_battery_and_character_state(self):
         self.panel.battery_info = lambda: {"percent": 100, "status": "No battery", "health": None}
         self.panel.show()
         self.assertEqual(self.panel.overview.text(), "Unavailable")
@@ -502,7 +496,7 @@ class CompanionPanelTest(unittest.TestCase):
         self.panel.alert.reject()
 
 
-class NativeCompanionTest(unittest.TestCase):
+class NativeDashboardTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
@@ -517,10 +511,10 @@ class NativeCompanionTest(unittest.TestCase):
         for patch in self.patches:
             patch.start()
             self.addCleanup(patch.stop)
-        self.native = native.NativeCompanion()
+        self.native = native.NativeDashboard()
         self.native.senses.temperature.return_value = None
-        self.native.panel.notify = mock.Mock()
-        self.addCleanup(self.native.panel.close)
+        self.native.dashboard.notify = mock.Mock()
+        self.addCleanup(self.native.dashboard.close)
         self.addCleanup(self.native.shutdown)
 
     def test_completed_focus_counts_once_and_interrupted_focus_does_not(self):
@@ -533,24 +527,24 @@ class NativeCompanionTest(unittest.TestCase):
         self.native.check_focus()
         self.assertEqual(self.native.store.summary(0, 10**12)[0], 1)
         self.assertEqual(self.native.session[0], "break")
-        self.assertFalse(self.native.panel.battery_button.isEnabled())
-        self.assertFalse(self.native.panel.screen_sleep_start.isEnabled())
+        self.assertFalse(self.native.dashboard.battery_button.isEnabled())
+        self.assertFalse(self.native.dashboard.screen_sleep_start.isEnabled())
 
     def test_native_focus_countdown_ticks_in_minutes_and_seconds(self):
         with mock.patch.object(time, "monotonic", return_value=100):
             self.native.start_focus()
         with mock.patch.object(time, "monotonic", return_value=101):
             self.native.check_focus()
-        self.assertEqual(self.native.panel.focus_countdown.current.text(), "24:59")
+        self.assertEqual(self.native.dashboard.focus_countdown.current.text(), "24:59")
 
     def test_focus_waits_until_unlock_and_drops_inflight_history(self):
         self.native.start_focus()
         self.native.session = ("work", "locked-focus", time.monotonic() - 1)
-        previous = self.native.panel.sampler
+        previous = self.native.dashboard.sampler
         self.native.set_locked(True)
         self.native.check_focus()
         self.assertEqual(self.native.store.summary(0, 10**12)[0], 0)
-        self.assertIsNot(self.native.panel.sampler, previous)
+        self.assertIsNot(self.native.dashboard.sampler, previous)
         self.native.set_locked(False)
         self.native.check_focus()
         self.assertEqual(self.native.store.summary(0, 10**12)[0], 1)
@@ -559,42 +553,42 @@ class NativeCompanionTest(unittest.TestCase):
         with mock.patch.object(shutil, "which", return_value=None):
             self.native.toggle_pet()
         self.assertIsNone(self.native.overlay)
-        self.assertIn("wayland-info", self.native.panel.error_alert.text())
-        self.native.panel.error_alert.close()
+        self.assertIn("wayland-info", self.native.dashboard.error_alert.text())
+        self.native.dashboard.error_alert.close()
 
     def test_native_pet_probe_start_failure_is_reported(self):
         with mock.patch.object(shutil, "which",
                                return_value=str(Path(self.folder.name) / "missing-wayland-info")):
             self.native.toggle_pet()
             for _ in range(50):
-                if self.native.panel.error_alert is not None:
+                if self.native.dashboard.error_alert is not None:
                     break
                 QTest.qWait(20)
-        self.assertIn("Could not check Wayland support", self.native.panel.error_alert.text())
+        self.assertIn("Could not check Wayland support", self.native.dashboard.error_alert.text())
         self.assertFalse(self.native.probe_timer.isActive())
-        self.assertTrue(self.native.panel.native_pet.isEnabled())
-        self.native.panel.error_alert.close()
+        self.assertTrue(self.native.dashboard.native_pet.isEnabled())
+        self.native.dashboard.error_alert.close()
 
     def test_unsupported_compositor_does_not_start_native_pet(self):
         with mock.patch.object(self.native.probe, "readAllStandardOutput", return_value=QByteArray()):
             self.native.probe_finished(0, QProcess.ExitStatus.NormalExit)
         self.assertIsNone(self.native.overlay)
-        self.assertIn("does not advertise", self.native.panel.error_alert.text())
-        self.native.panel.error_alert.close()
+        self.assertIn("does not advertise", self.native.dashboard.error_alert.text())
+        self.native.dashboard.error_alert.close()
 
     def test_native_pet_reports_probe_failure_and_timeout(self):
         with mock.patch.object(self.native.probe, "readAllStandardError",
                                return_value=QByteArray(b"connection failed")):
             self.native.probe_finished(1, QProcess.ExitStatus.NormalExit)
-        self.assertIn("connection failed", self.native.panel.error_alert.text())
-        self.native.panel.error_alert.close()
+        self.assertIn("connection failed", self.native.dashboard.error_alert.text())
+        self.native.dashboard.error_alert.close()
         with mock.patch.object(self.native.probe, "kill") as kill:
             self.native.probe_timeout()
             kill.assert_called_once()
         self.native.probe_finished(0, QProcess.ExitStatus.CrashExit)
-        self.assertIn("timed out", self.native.panel.error_alert.text())
-        self.assertTrue(self.native.panel.native_pet.isEnabled())
-        self.native.panel.error_alert.close()
+        self.assertIn("timed out", self.native.dashboard.error_alert.text())
+        self.assertTrue(self.native.dashboard.native_pet.isEnabled())
+        self.native.dashboard.error_alert.close()
 
     def test_native_pet_reports_missing_optional_dependencies(self):
         output = QByteArray(b"interface: 'zwlr_layer_shell_v1', version: 5, name: 10\n")
@@ -603,16 +597,16 @@ class NativeCompanionTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"QSG_RENDER_LOOP": "basic"}):
             self.native.probe_finished(0, QProcess.ExitStatus.NormalExit)
         self.assertIsNone(self.native.overlay)
-        self.assertIn("Could not start", self.native.panel.error_alert.text())
-        self.native.panel.error_alert.close()
+        self.assertIn("Could not start", self.native.dashboard.error_alert.text())
+        self.native.dashboard.error_alert.close()
 
     def test_stopping_pet_reopens_hidden_dashboard(self):
         self.native.overlay = mock.Mock()
-        self.native.panel.hide()
+        self.native.dashboard.hide()
         self.native.pet_closed()
         self.assertIsNone(self.native.overlay)
-        self.assertTrue(self.native.panel.isVisible())
-        self.assertFalse(self.native.panel.native_hide.isEnabled())
+        self.assertTrue(self.native.dashboard.isVisible())
+        self.assertFalse(self.native.dashboard.native_hide.isEnabled())
 
     def test_shutdown_terminates_running_probe(self):
         with mock.patch.object(self.native.probe, "state", return_value=QProcess.ProcessState.Running), \
@@ -641,7 +635,7 @@ class NativeCompanionTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {"QSG_RENDER_LOOP": "basic"}):
             self.native.probe_finished(0, QProcess.ExitStatus.NormalExit)
         module.NativeOverlay.assert_called_once()
-        self.assertTrue(self.native.panel.native_hide.isEnabled())
+        self.assertTrue(self.native.dashboard.native_hide.isEnabled())
         self.assertIs(self.native.overlay, module.NativeOverlay.return_value)
 
 

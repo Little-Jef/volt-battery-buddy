@@ -13,7 +13,7 @@ from PyQt6.QtGui import QGuiApplication
 Window = namedtuple("Window", "id kind x y width maximized fullscreen")
 
 
-# How Volt, his panel and his props float over everything without taking the keyboard.
+# How Volt, his night checklist and his props float over everything without taking the keyboard.
 FLOATING = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
 if os.environ.get("WAYLAND_DISPLAY"):
