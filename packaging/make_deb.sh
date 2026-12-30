@@ -18,6 +18,7 @@ for file in *.py; do
     [ "$file" = make_icon.py ] || install -m 644 "$file" "$app/"
 done
 install -m 644 volt-charge-limit.service "$app/"
+install -m 644 volt.png "$app/"
 install -m 755 start.sh install_service.sh volt "$app/"
 install -m 644 volt.png "$root/usr/share/icons/hicolor/512x512/apps/$name.png"
 sed "s/^Icon=.*/Icon=$name/" packaging/volt.desktop > "$root/usr/share/applications/$name.desktop"
@@ -66,10 +67,9 @@ Suggests: xwayland
 Section: utils
 Priority: optional
 Homepage: https://github.com/Little-Jef/volt-battery-buddy
-Description: little bat who holds up your battery status
- Volt lives on your desktop, shows how charged the battery is, sits on your
- windows and reacts to what the computer is doing. On laptops that support it,
- he can also stop charging at a limit to help the battery last.
+Description: Linux desktop companion with productivity and battery tools
+ Volt lives on your desktop, offers tasks and reminders, and shows local system
+ and battery information. On supported laptops he can also set charging limits.
 EOF
 
 cat > "$root/DEBIAN/postinst" <<EOF

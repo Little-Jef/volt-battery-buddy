@@ -12,6 +12,7 @@ import sys
 import time
 
 import battery
+from tricks import TRICK_LIST
 
 
 def address():
@@ -107,8 +108,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     say = commands.add_parser("say", help="put a message on his sign")
     say.add_argument("text", nargs="+")
-    trick = commands.add_parser("trick", help="do a trick: flip, whirl, toss, loop, or a surprise")
-    trick.add_argument("name", nargs="?")
+    trick = commands.add_parser("trick", help="do a trick: "
+                                + ", ".join(item.name for item in TRICK_LIST) + ", or a surprise")
+    trick.add_argument("name", nargs="?", help="one of: "
+                       + ", ".join(item.name for item in TRICK_LIST) + "; omit for a surprise")
     outfit = commands.add_parser("outfit", help="change clothes, or list what he has")
     outfit.add_argument("name", nargs="?")
     focus = commands.add_parser("focus", help="time some work and then a break, or: focus stop")

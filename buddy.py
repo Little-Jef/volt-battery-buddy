@@ -9,34 +9,41 @@ the corner: hover to see the battery, click to bring him back.
 This file decides what Volt does. rig.py is how he looks and moves, desktop.py
 is what he can sense about your windows, and panel.py is the pop-up.
 """
+import logging
 import math
 import os
 import random
 import signal
+import sqlite3
 import sys
 import textwrap
 import time
+import uuid
 from collections import deque, namedtuple
 from datetime import date, datetime
 
 from PyQt6.QtCore import QLockFile, QPointF, QRect, QSocketNotifier, Qt, QTimer
 from PyQt6.QtGui import QCursor, QPainter
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
 import battery
 import battery_limit
+from awake import Awake
+from companion_data import Store
+from companion_panel import CompanionPanel
 import night
 import outfits
 import remote
 from desktop import FLOATING, Desktop, monitor_at, monitors
 from menu import Item, Menu
 from mind import Mind
-from panel import OUTFITS, Panel
-from prop import Bug, Stick
+from panel import Panel
+from prop import Bug, PlayToken, Stick, TrickEffects, paint_monitor
 from rig import ANCHOR as FEET
 from rig import CANVAS as SIZE
 from rig import DIP, Rig, clamp
 from senses import Senses
+from tricks import SKYWRITING_TRAIL_HEIGHT, TRICK_BY_NAME, juggling_frame, trick_frame
 
 HEADROOM = 206             # space he needs above a window to stand on it
 HALF = 62                  # half the width of his sign
@@ -54,8 +61,9 @@ NOTE_TIME, NOTE_PAGE = 8, 3.5   # seconds a message stays up, and each part of a
 WAYLAND_NOTE = ["You're using Wayland,", "so I can't see most windows", "or your mouse. Sorry!"]
 NIGHT_ASK, NIGHT_WAIT, NIGHT_PAUSE = 6, 120, 5  # seconds: see mind_the_night
 FOCUS = 25                 # minutes, unless you ask for something else
-TRICKS = ("flip", "whirl", "toss", "loop")
+TRICKS = tuple(TRICK_BY_NAME)
 BEAT = 1.9                 # dance moves a second. He can't hear the music, only that there is some
+SCREEN_TIME = {"screen_on": 3.0, "screen_off": 1.6}  # seconds to light up a little screen, or put it out
 PET_DISTANCE = 170         # how much stroking counts as petting
 
 # Things he does now and then while standing around, and how long they take.
@@ -107,6 +115,8 @@ class Buddy(QWidget):
         self.notes = deque()       # messages from the volt command, still to be shown
         self.note, self.note_since, self.note_until = [], 0.0, 0.0  # the one on his sign, in parts
         self.focus = None          # the focus timer: "work" or "break", when it began, and its end
+        self.focus_id = None
+        self.focus_displayed = None
         self.nags, self.next_nag = 0, 0.0
         self.card = None           # the checklist for the night, while it's open
         self.plan = None           # what you chose on it, while the limit is being lowered
@@ -118,7 +128,13 @@ class Buddy(QWidget):
         self.to_ceiling = False
         self.stick, self.stick_offset, self.drive_name = Stick(), 0.0, ""
         self.bug = Bug()
+        self.game = None
+        self.game_timer = QTimer(self, singleShot=True, timeout=self.cancel_game)
         self.trick, self.trick_from = "", QPointF()
+        self.trick_area = None
+        self.trick_gentle = False
+        self.trick_progress = 0.0
+        self.trick_effects = TrickEffects(self)
         self.last_attention = 0.0
         self.click_due = None      # a single click waits briefly, in case it's a double
         self.napping = False       # sent to bed from the menu, so only a click wakes him
@@ -129,7 +145,6 @@ class Buddy(QWidget):
         self.mind.pass_time(time.time())
         fed = self.settings.get("bugs_eaten", 0)  # he was counting these before he had a memory
         self.mind.memory["treats"] = max(self.mind.memory["treats"], fed)
-        self.feeling = "content"
         self.hack = HACKS[0]
         self.rig.wear(self.outfit_now())
         self.menu = None
@@ -192,17 +207,80 @@ class Buddy(QWidget):
         self.panel.thermometer = self.senses.temperature
         self.panel.origin = lambda: self.above(149)
         self.panel.quit_clicked.connect(self.leave)
+        self.awake = Awake(self.desktop)
+        if self.settings.get("keep_awake"):  # the lock screen may start later, and is asked then
+            self.awake.keep(True)
         self.panel.helper_ended.connect(self.limit_lowered)
+        self.companion_store = self.companion = None
+        self.companion_error = None
+        self.recent_interaction = ""
+        self.last_companion_mood = None
+        try:
+            self.companion_store = Store(battery.DATA / "companion.sqlite3")
+            self.companion_store.prune()
+            self.companion = CompanionPanel(self.companion_store, self.settings, self.senses.temperature,
+                                            lambda: self.info, lambda: self.locked or self.frozen)
+        except (sqlite3.Error, OSError) as error:
+            if self.companion_store is not None:
+                self.companion_store.close()
+                self.companion_store = None
+            self.companion_error = f"Could not open Volt's companion data: {error}"
+            QTimer.singleShot(0, self.show_companion_error)
+        if self.companion is not None:
+            self.destroyed.connect(lambda _object=None, companion=self.companion: companion.shutdown())
+            if not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
+                self.companion.set_screen_sleep_action(self.desktop.turn_screen_off)
+            self.companion.start_focus.connect(self.start_focus)
+            self.companion.stop_focus.connect(self.stop_focus)
+            self.companion.character_info = self.companion_state
+            self.companion.care_requested.connect(self.dashboard_care)
+            self.companion.cancel_treat_requested.connect(self.cancel_treat)
+            self.companion.play_requested.connect(self.dashboard_play)
+            self.companion.trick_requested.connect(self.dashboard_trick)
+            self.companion.trick_availability = self.dashboard_trick_unavailable
+            self.companion.cancel_play_requested.connect(self.cancel_game)
+            self.companion.pop_bubble_requested.connect(self.pop_bubble)
+            self.companion.outfit_requested.connect(self.dashboard_outfit)
+            self.companion.set_actions_enabled(True)
+            self.panel.attach_companion(self.companion)
+            self.companion.battery_settings.connect(lambda: self.panel.turn_to(0))
+        self.panel.companion_clicked.connect(self.open_companion)
+        self.panel.wardrobe_clicked.connect(self.open_wardrobe)
 
         self.panel.about = lambda: self.mind.about(self.hour(), self.settings.get("bedtime", BEDTIME),
                                                     self.today())
         self.say("Hi! I'm Volt")
         self.do("wake", 1.2)
         self.greet()
+        self.update_unlocks()
+        self.save_mind()
         self.last_tick = time.monotonic()
         self.timer = QTimer(self, timeout=self.tick)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.start(16)
+
+    def companion_state(self):
+        bedtime = self.settings.get("bedtime", BEDTIME)
+        return {
+            "mood": self.feeling,
+            "story": self.mind.about(self.hour(), bedtime, self.today()),
+            "asleep": self.state in ("sleep", "hang"),
+            "fullness": self.mind.memory["fullness"],
+            "playfulness": self.mind.memory["playfulness"],
+            "unlocks": list(self.mind.memory["unlocks"]),
+            "recent": self.recent_interaction,
+        }
+
+    def save_mind(self):
+        try:
+            self.mind.save()
+        except OSError as error:
+            logging.exception("Could not save Volt's memories")
+            message = f"Could not save Volt's memories: {error}"
+            if self.companion is not None:
+                self.companion.status.setText(message)
+                self.companion.announce(message)
+            self.say("Couldn't save my memories", 6)
 
     # --- size -----------------------------------------------------------
     def fit(self):
@@ -216,12 +294,23 @@ class Buddy(QWidget):
     def clickable(self):
         """Clicks land on Volt and, when enabled, his sign."""
         boxes = [(FEET.x() - 50, FEET.y() - 121, 100, 124)]  # Volt
-        if self.settings.get("show_sign", True):
+        if self.rig.show_sign:
             boxes.insert(0, (FEET.x() - 64, FEET.y() - 181, 128, 60))
         if self.state == "tucked":
             boxes = [(FEET.x() - 54, FEET.y() - 121, 108, 121 - DIP)]
+            if self.rig.show_sign and self.focus:
+                boxes.insert(0, (FEET.x() - 64, FEET.y() - 181, 128, 60))
         self.desktop.catch_clicks_in(int(self.winId()),
                                      [[n * self.scale for n in box] for box in boxes])
+
+    def update_sign_visibility(self):
+        show_battery = self.settings.get("show_sign", False)
+        self.rig.configure({**self.settings, "show_sign": show_battery or self.focus is not None})
+        if self.focus is not None and not show_battery:
+            page = (*self.focus_page()[:2], self.focus_done(), "")
+            self.rig.page = self.rig.next_page = page
+            self.rig.flip = 1.0
+        self.clickable()
 
     def above(self, height):
         """The spot this far above his feet, whatever his size."""
@@ -290,6 +379,13 @@ class Buddy(QWidget):
         if state not in ("walk", "sleep"):
             self.last_push = self.clock
         old, self.state, self.since = self.state, state, self.clock
+        if old == "trick" and state != "trick":
+            self.trick_effects.clear()
+            self.rig.whirl = self.rig.toss = 0.0
+            self.rig.juggle = None
+            self.rig.wingdance = None
+            self.rig.trick_opacity = 1.0
+            self.unwind()
         if "tucked" in (old, state) and old != state:
             self.settings["minimized"] = state == "tucked"
             battery.save_settings(self.settings)
@@ -307,6 +403,12 @@ class Buddy(QWidget):
     def interrupt(self):
         """Drop whatever he was busy with."""
         self.rig.whirl = self.rig.toss = 0.0
+        self.rig.juggle = None
+        self.rig.wingdance = None
+        self.rig.trick_opacity = 1.0
+        self.trick_effects.clear()
+        if self.state == "trick":
+            self.unwind()
         self.napping = False
         self.act = self.act_then = self.after_landing = self.look_at = None
         self.to_ceiling = False
@@ -397,11 +499,11 @@ class Buddy(QWidget):
         self.feel_heat()
         if self.clock >= self.next_log:
             self.next_log = self.clock + 600
-            if self.info["health"]:
+            if self.info["health"] and self.settings.get("record_history", True):
                 battery.log_health(self.info["health"])
             self.mind.pass_time(time.time())
             self.mind.changed = True
-            self.mind.save()
+            self.save_mind()
         if self.panel.opened:
             self.panel.refresh(self.info)
 
@@ -459,24 +561,50 @@ class Buddy(QWidget):
     def told_trick(self, name):
         if name is not None and name not in TRICKS:
             return False, f"He can do: {', '.join(TRICKS)}"
+        if self.game is not None:
+            return False, "Finish the current game before asking for a trick."
+        if self.locked or self.frozen:
+            return False, "Volt can't do a trick while the screen is locked or off."
+        if not self.isVisible():
+            return False, "Bring Volt back before asking for a trick."
         if self.state in ("sleep", "hang"):
             self.wake()
         if self.state not in ("stand", "walk", "crouch", "fly") or self.to_ceiling:
             return False, ("Volt is hiding. Bring him back with: volt show" if self.state == "tucked"
                            else "Volt is busy. Try again in a moment.")
-        if name == "loop" and self.state in ("stand", "walk") and not self.can_loop():
-            return False, "He needs more room above him for a loop."
-        self.when_landed(lambda: self.do_trick(None if name == "loop" and not self.can_loop() else name))
+        if name and self.state in ("stand", "walk"):
+            reason = self.trick_unavailable(name)
+            if reason:
+                return False, reason
+
+        def perform():
+            if self.locked or self.frozen or not self.isVisible():
+                message = "Volt can't do a trick while hidden, locked or screen-off."
+            elif name and self.trick_unavailable(name):
+                message = self.trick_unavailable(name)
+            else:
+                self.do_trick(name)
+                return
+            self.say(message, 4)
+            if self.companion is not None:
+                self.companion.announce(message)
+        self.when_landed(perform)
         return True, ""
 
+    def menu_trick(self, name=None):
+        success, message = self.told_trick(name)
+        if not success:
+            self.say(message, 4)
+            if self.companion is not None:
+                self.companion.announce(message)
+
     def told_outfit(self, name):
-        names = [value for value, _label in OUTFITS]
+        names = [value for value, _label in outfits.WARDROBE if self.outfit_available(value)]
         if name is None:
             return True, f"He has: {', '.join(names)}. Chosen: {self.settings.get('outfit', 'auto')}"
         if name not in names:
             return False, f"He has: {', '.join(names)}"
-        self.panel.choices["outfit"].select(name)
-        self.panel.set_option("outfit", name)
+        self.choose_outfit(name)
         return True, ""
 
     def told_hide(self, _text):
@@ -644,8 +772,17 @@ class Buddy(QWidget):
 
     def start_focus(self, minutes=FOCUS):
         """Keep time, sitting quietly in the corner."""
+        self.cancel_game()
+        if self.bug.isVisible():
+            self.cancel_treat()
         now = self.seconds()
         self.focus = ("work", now, now + minutes * 60)
+        self.focus_id = uuid.uuid4().hex
+        self.update_sign_visibility()
+        if self.companion is not None:
+            self.companion.focus_status.setText(f"Focus timer: {minutes} minutes started")
+            self.focus_displayed = None
+            self.update_focus_countdown()
         self.queue.pop("music", None)
         self.say("Let's focus!", 3)
         if self.state != "tucked" and not self.settings.get("stay"):
@@ -657,12 +794,16 @@ class Buddy(QWidget):
 
     def stop_focus(self):
         self.focus = None
+        self.focus_id = None
+        self.update_sign_visibility()
+        if self.companion is not None:
+            self.companion.focus_status.setText("Focus timer: stopped")
         self.say("Timer stopped", 3)
 
     def focus_page(self):
         kind, _start, end = self.focus
-        return (f"{max(math.ceil((end - self.seconds()) / 60), 1)} min",
-                "Focus" if kind == "work" else "Break", "")
+        minutes, seconds = divmod(max(0, math.ceil(end - self.seconds())), 60)
+        return (f"{minutes:02d}:{seconds:02d}", "Focus" if kind == "work" else "Break", "")
 
     def focus_done(self):
         """How far along the timer is, in percent."""
@@ -675,9 +816,21 @@ class Buddy(QWidget):
         kind, start, end = self.focus
         now = self.seconds()
         if kind == "work" and now >= end:
+            if self.companion is not None:
+                self.companion.focus_status.setText("Focus timer: work interval complete")
+            if self.focus_id:
+                if self.companion_store is not None:
+                    try:
+                        self.companion_store.record_focus(self.focus_id, time.time() - (now - end))
+                        self.companion.refresh()
+                    except sqlite3.Error as error:
+                        self.companion.report_error(f"Could not save focus session: {error}")
+                self.focus_id = None
             rest = clamp((end - start) / 5, 60, 900)  # 5 minutes after 25
             if now < end + rest:
                 self.focus = ("break", end, end + rest)
+                if self.companion is not None:
+                    self.companion.focus_status.setText("Focus complete; break in progress")
                 self.nags, self.next_nag = 0, now + 90
                 self.notes.appendleft(["Time for a break!"])
             else:  # the computer was locked, so you've already had one
@@ -686,6 +839,8 @@ class Buddy(QWidget):
             self.celebrate()
         elif kind == "break" and now >= end:
             self.focus = None
+            if self.companion is not None:
+                self.companion.focus_status.setText("Focus timer: complete")
             self.notes.appendleft(["Break's over. Ready?"])
         elif (kind == "break" and now >= self.next_nag and self.nags < 3 and self.away < 20
                 and self.state == "stand" and not self.hushed):
@@ -693,6 +848,24 @@ class Buddy(QWidget):
             self.say(("Go stretch!", "Look outside!", "Still here?!")[self.nags - 1], 5)
             self.interrupt()
             self.do("huff", FIDGETS["huff"])
+        if self.focus is None:
+            self.update_sign_visibility()
+        if self.companion is not None:
+            if self.focus is not None:
+                self.update_focus_countdown()
+            else:
+                self.focus_displayed = None
+                self.companion.set_focus_countdown(0)
+
+    def update_focus_countdown(self):
+        if self.companion is None or self.focus is None:
+            return
+        kind, _start, end = self.focus
+        remaining = max(0, math.ceil(end - self.seconds()))
+        displayed = (kind, remaining)
+        if displayed != self.focus_displayed:
+            self.focus_displayed = displayed
+            self.companion.set_focus_countdown(remaining)
 
     def celebrate(self):
         self.last_push = self.clock
@@ -703,29 +876,36 @@ class Buddy(QWidget):
             self.when_landed(lambda: self.do_trick("flip"))
 
     # --- feelings and clothes -------------------------------------------
+    @property
+    def feeling(self):
+        return self.mind.mood(self.hour(), self.settings.get("bedtime", BEDTIME))
+
     def feel_event(self, name):
         """Something nice or not so nice happened. Returns what he made of it."""
+        was = self.feeling
         now = time.time()
         self.mind.pass_time(now)
-        was = self.feeling
         name = self.mind.feel(name, now)
-        self.update_feeling()
+        recent = {"pet": "Recently: a cuddle with Volt.",
+                  "treat": "Recently: Volt enjoyed a treat.",
+                  "play": "Recently: a little playtime together.",
+                  "trick": "Recently: Volt showed you a trick."}
+        if name in recent:
+            self.recent_interaction = recent[name]
+        self.update_unlocks()
         if was == "grumpy" and self.feeling != "grumpy":
             self.say("Okay, friends!", 3)
             self.rig.burst("heart", 4, y=-88)
-        self.mind.save()
+        self.save_mind()
         return name
-
-    def update_feeling(self):
-        self.feeling = self.mind.mood(self.hour(), self.settings.get("bedtime", BEDTIME))
 
     def greet(self):
         """Say hello the first time he sees you each day."""
         away = self.mind.meet(self.today(), time.time())
         if away == 0:
             return
-        self.mind.save()
-        self.update_feeling()
+        self.update_unlocks()
+        self.save_mind()
         hello = outfits.greeting(self.today())
         if hello:
             self.say(hello, 6)
@@ -746,6 +926,76 @@ class Buddy(QWidget):
             return outfits.for_today(self.today())
         return None if chosen == "none" else chosen
 
+    def update_unlocks(self):
+        chosen = self.settings.get("outfit")
+        for name, (counter, threshold, _description) in outfits.MILESTONES.items():
+            if self.mind.memory[counter] >= threshold or chosen == name:
+                self.mind.unlock(name)
+
+    def outfit_available(self, name):
+        return name not in outfits.MILESTONES or name in self.mind.memory["unlocks"]
+
+    def choose_outfit(self, name):
+        if name not in dict(outfits.WARDROBE) or not self.outfit_available(name):
+            return False
+        self.panel.set_option("outfit", name)
+        return True
+
+    def dashboard_care(self, action):
+        _success, message = self.care_action(action)
+        self.companion.announce(message)
+        self.companion.refresh_system()
+
+    def dashboard_play(self, action):
+        if action in ("trick", "chase"):
+            if self.game is not None or self.locked or self.frozen or not self.isVisible():
+                self.companion.announce("Finish the current game and bring Volt back before playing.")
+            elif action == "chase" and self.hushed:
+                self.companion.announce("Turn off focus or quiet mode before mouse chase.")
+            elif self.state not in ("stand", "walk") or (action == "chase" and self.settings.get("stay")):
+                self.companion.announce("Wake Volt first; mouse chase also needs Stay here turned off.")
+            elif action == "chase":
+                self.panel.pop_close()
+                self.start_chase()
+                self.companion.game_status.setText("Mouse chase in progress")
+                self.companion.announce("Volt is following your mouse.", self.companion.game_status)
+            else:
+                self.dashboard_trick("")
+            return
+        keyboard = action == "fetch_keyboard"
+        success, message = self.start_game("fetch" if keyboard else action, keyboard)
+        self.companion.announce(message)
+        if success:
+            self.companion.set_game_state("fetch" if keyboard else action)
+
+    def dashboard_trick_unavailable(self, name):
+        if self.game is not None:
+            return "Finish the current game before asking for a trick."
+        if self.locked or self.frozen:
+            return "Tricks are unavailable while the screen is locked or off."
+        if not self.isVisible() or self.state == "tucked":
+            return "Bring Volt back before asking for a trick."
+        if self.state not in ("stand", "walk", "sleep", "hang", "crouch", "fly"):
+            return "Volt is busy. Try again in a moment."
+        return self.trick_unavailable(name)
+
+    def dashboard_trick(self, name):
+        if self.game is not None:
+            success, message = False, "Finish the current game before asking for a trick."
+        else:
+            success, message = self.told_trick(name or None)
+        self.companion.trick_message.setText(
+            "Volt is getting ready!" if success else message)
+        self.companion.trick_message.show()
+        self.companion.announce("Volt is showing you a trick." if success else message)
+
+    def dashboard_outfit(self, name):
+        if self.choose_outfit(name):
+            self.companion.wardrobe_note.setText("Volt's new look is ready!")
+        else:
+            self.companion.wardrobe_note.setText("That outfit is not unlocked yet.")
+        self.companion.update_wardrobe(self.companion_state())
+
     def dress(self):
         """Change clothes if needed, with a twirl if he's free to do one."""
         outfit = self.outfit_now()
@@ -759,20 +1009,52 @@ class Buddy(QWidget):
         if outfit == "hacker":
             self.say("I'm in.", 3)
 
-    def next_outfit(self):
-        order = ["santa", "hacker", "none"]
-        worn = self.rig.outfit or "none"
-        at = order.index(worn) if worn in order else -1
-        value = order[(at + 1) % 3]
-        self.panel.choices["outfit"].select(value)
-        self.panel.set_option("outfit", value)
-
     # --- playing --------------------------------------------------------
     def attention(self):
         self.last_attention = self.clock
 
     def can_loop(self):
-        return not self.settings.get("stay") and self.feet.y() - self.area().top() > 460 * self.scale
+        area = self.area()
+        radius = (25 if self.settings.get("reduced_motion", False) else 115) * self.scale
+        side = self.half + radius
+        return (not self.settings.get("stay")
+                and self.feet.y() - area.top() > 460 * self.scale
+                and self.feet.x() - area.left() >= side
+                and area.right() - self.feet.x() >= side)
+
+    def trick_unavailable(self, name):
+        area = self.area()
+        if name == "loop" and not self.can_loop():
+            return "He needs more room around him and Stay here off for a loop."
+        if name == "flip":
+            height = (25 if self.settings.get("reduced_motion", False) else 105) * self.scale
+            if self.feet.y() - area.top() < self.headroom + height:
+                return "Volt needs more room above him for a flip."
+        if name == "skywriting":
+            if self.settings.get("stay"):
+                return "Turn off Stay here for skywriting."
+            room = 0.45 if self.settings.get("reduced_motion", False) else 1.0
+            margin = (100 * room + max(self.headroom / self.scale,
+                                       SKYWRITING_TRAIL_HEIGHT + 6)) * self.scale
+            side = (48 * room + 100) * self.scale
+            if (self.feet.y() - area.top() < margin or self.feet.x() - area.left() < side
+                    or area.right() - self.feet.x() < side):
+                return "Volt needs more room around him for skywriting."
+        if name == "juggle":
+            if (self.feet.y() - area.top() < 280 * self.scale
+                    or self.feet.x() - area.left() < 75 * self.scale
+                    or area.right() - self.feet.x() < 75 * self.scale):
+                return "Volt needs more room around him to juggle."
+        if name == "swoop":
+            if self.settings.get("stay"):
+                return "Turn off Stay here for swooping flight."
+            width, height = ((50, 30) if self.settings.get("reduced_motion", False) else (150, 100))
+            side = self.half + width * self.scale
+            if (self.feet.y() - area.top() < self.headroom + height * self.scale
+                    or self.feet.x() - area.left() < side
+                    or area.right() - self.feet.x() < side):
+                return "Volt needs more room around him for swooping flight."
+        return ""
 
     def do_trick(self, name=None):
         """A flip, a pirouette, a sign toss, or a loop through the air."""
@@ -781,15 +1063,37 @@ class Buddy(QWidget):
             return
         if self.state not in ("stand", "walk"):
             return
-        choices = [trick for trick in TRICKS if trick != "loop" or self.can_loop()]
-        self.trick = name or random.choice([c for c in choices if c != self.trick])
+        choices = [trick for trick in TRICKS if not self.trick_unavailable(trick)]
+        if name is not None and name not in choices:
+            return
+        fresh = [choice for choice in choices if choice != self.trick]
+        self.trick = name or random.choice(fresh or choices)
         self.interrupt()
         self.trick_from = QPointF(self.feet)
+        self.trick_area = self.area()
+        self.trick_gentle = bool(self.settings.get("reduced_motion", False))
+        self.trick_progress = 0.0
+        if self.trick in ("skywriting", "juggle", "vanish"):
+            self.trick_effects.begin(self.trick, self.trick_from, self.trick_area,
+                                     self.scale, self.trick_gentle)
         self.go("trick")
-        self.rig.kick(squash=-4)
+        self.rig.kick(squash=-1.5 if self.trick_gentle else -4)
+
+    def cancel_trick(self):
+        if self.state != "trick":
+            return
+        self.interrupt()
+        self.feet = self.on_screen(self.trick_from)
+        self.go("stand")
 
     def step_trick(self, _dt):
-        seconds = {"flip": 0.95, "whirl": 1.1, "toss": 0.9, "loop": 1.7}[self.trick]
+        if self.perch.window is not None and not self.settings.get("stay"):
+            window = self.desktop.window(self.perch.window)
+            if window is None or self.perch_on(window) != self.perch:
+                self.cancel_trick()
+                self.ride(max(_dt, 0.001))
+                return
+        seconds = TRICK_BY_NAME[self.trick].duration
         t = (self.clock - self.since - 0.18) / seconds
         rig, start = self.rig, self.trick_from
         if t < 0:
@@ -799,24 +1103,23 @@ class Buddy(QWidget):
             self.unwind()
             self.feet = QPointF(start)
             self.go("stand")
-            rig.kick(squash=-4.5)
-            rig.burst("spark", 14)
-            if self.trick in ("flip", "loop"):
+            rig.kick(squash=-1.5 if self.trick_gentle else -4.5)
+            if not self.trick_gentle:
+                rig.burst("spark", 14)
+            if self.trick in ("flip", "loop") and not self.trick_gentle:
                 rig.burst("dust", 7, y=-2)
             self.do("tada", 1.1)
             return
-        ease = t * t * (3 - 2 * t)
-        if self.trick == "flip":
-            self.feet = start - QPointF(0, 105 * self.scale * math.sin(math.pi * t))
-            rig.value["spin"], rig.speed["spin"] = -360 * ease, 0
-        elif self.trick == "whirl":
-            rig.whirl = 3 * ease
-        elif self.trick == "toss":
-            rig.toss = t
-        else:
-            angle, radius = math.tau * ease, 115 * self.scale
-            self.feet = start + QPointF(radius * math.sin(angle), radius * (math.cos(angle) - 1))
-            rig.value["spin"], rig.speed["spin"] = -360 * ease, 0
+        gentle = self.trick_gentle
+        self.trick_progress = t
+        if self.trick in ("skywriting", "juggle", "vanish"):
+            self.trick_effects.advance(t)
+        frame = trick_frame(self.trick, t, gentle)
+        self.feet = start + QPointF(frame.x * self.scale, frame.y * self.scale)
+        rig.whirl, rig.toss, rig.stride = frame.whirl, frame.toss, frame.stride
+        rig.trick_opacity = frame.opacity
+        if frame.spin is not None:
+            rig.value["spin"], rig.speed["spin"] = frame.spin, 0
 
     def steer(self, target, dt, limit=900):
         """Fly smoothly towards a moving spot, leaning into it."""
@@ -864,12 +1167,19 @@ class Buddy(QWidget):
 
     def release_bug(self):
         """Let a firefly out. Feed it to him, or he'll catch it himself."""
+        if self.game is not None:
+            self.say("Let's finish our game first!", 3)
+            return
+        self.release_snack("bug")
+
+    def release_snack(self, kind):
         if self.state in ("sleep", "hang"):
             self.wake()
         area = self.area()
         way = 1 if self.feet.x() < area.center().x() else -1
-        self.bug.appear(QPointF(self.feet.x() + way * random.uniform(230, 380),
-                                max(self.feet.y() - random.uniform(150, 260), area.top() + 150)))
+        x = clamp(self.feet.x() + way * random.uniform(230, 380), area.left() + 30, area.right() - 30)
+        y = clamp(self.feet.y() - random.uniform(150, 260), area.top() + 30, area.bottom() - 30)
+        self.bug.appear(QPointF(x, y), kind)
         self.say("Ooh, a snack!", 2.5)
 
     def mind_the_bug(self):
@@ -880,7 +1190,7 @@ class Buddy(QWidget):
             if math.hypot(gap.x(), gap.y()) < (46 if self.state == "hunt" else 58) * self.scale:
                 self.eat()
                 return
-        if self.state == "stand" and self.act in (None, *FIDGETS) and self.bug.alone > 7:
+        if self.state == "stand" and not self.hushed and self.act in (None, *FIDGETS) and self.bug.alone > 7:
             if self.settings.get("stay"):
                 self.bug.home = self.above(62)  # it wanders to him instead
             else:
@@ -896,19 +1206,165 @@ class Buddy(QWidget):
         self.steer(self.bug.spot + QPointF(0, 62 * self.scale), dt, 700)
 
     def eat(self):
+        if not self.bug.isVisible():
+            return
+        kind = self.bug.kind
         self.bug.hide()
         self.attention()
-        self.settings["bugs_eaten"] = self.settings.get("bugs_eaten", 0) + 1
-        battery.save_settings(self.settings)
+        if kind == "bug":
+            self.settings["bugs_eaten"] = self.settings.get("bugs_eaten", 0) + 1
+            battery.save_settings(self.settings)
         self.feel_event("treat")
-        count = self.settings["bugs_eaten"]
-        self.say("Yum!", 4, f"{count} bug{'s' if count != 1 else ''} eaten")
+        self.say("Yum!", 4, {"bug": "Firefly snack", "berry": "Sweet berry",
+                             "star": "Star biscuit"}.get(kind, "A tasty treat"))
         self.rig.kick(squash=-3)
         if self.state in ("hunt", "chase"):
             self.go("snack")
         else:
             self.go("stand")
         self.do("munch", 1.7)
+
+    def care_action(self, action):
+        if self.locked or self.frozen or self.working:
+            return False, "Volt is unavailable while the desktop is locked or focus is active."
+        if self.state not in ("stand", "walk"):
+            return False, "Volt is resting or busy. Wake him or wait until he is ready."
+        if self.game is not None:
+            return False, "Finish or cancel the current game first."
+        if action == "pet":
+            self.attention()
+            self.feel_event("pet")
+            self.rig.kick(squash=-2)
+            self.rig.burst("heart", 4, y=-88)
+            self.say("Thanks, friend!", 3)
+            return True, "Volt enjoyed a cuddle."
+        if action not in ("bug", "berry", "star"):
+            return False, "That treat is unavailable."
+        if self.settings.get("quiet"):
+            return False, "Turn off quiet mode to give Volt a treat."
+        if self.bug.isVisible():
+            return False, "A treat is already waiting for Volt."
+        self.release_snack(action)
+        return True, "Drag the treat to Volt, or let him catch it."
+
+    def cancel_treat(self):
+        if not self.bug.isVisible():
+            if self.companion is not None:
+                self.companion.announce("There is no waiting treat to remove.")
+            return
+        self.bug.hide()
+        if self.state == "hunt":
+            self.fly_back()
+        if self.companion is not None:
+            self.companion.announce("Treat removed; none was counted.")
+
+    def start_game(self, kind, keyboard=False):
+        if self.game is not None:
+            return False, "Finish or cancel the current game first."
+        if self.locked or self.frozen or self.working or self.settings.get("quiet"):
+            return False, "Play is unavailable during focus, quiet mode or a detected lock."
+        if not self.isVisible():
+            return False, "Bring Volt back before starting a game."
+        if self.state not in ("stand", "walk"):
+            return False, "Volt is resting or busy. Wake him or wait until he is ready."
+        if kind not in ("fetch", "bubbles"):
+            return False, "That game is unavailable."
+        if kind == "fetch" and self.settings.get("stay"):
+            return False, "Turn off Stay here to play fetch."
+        if self.bug.isVisible():
+            return False, "Let Volt finish his treat before playing."
+        area = self.area()
+        self.game = {"kind": kind, "tokens": [], "area": area, "target": None}
+        self.game_timer.start(30000)
+        if kind == "fetch":
+            token = PlayToken("fetch", area, self)
+            self.game["tokens"].append(token)
+            token.place(self.feet + QPointF(120 * self.scale, -80 * self.scale))
+            token.dropped.connect(self.fetch_toy)
+            token.show()
+            self.say("Let's play fetch!", 4, "Drag the toy")
+            if keyboard:
+                self.fetch_toy(QPointF(token.geometry().center()))
+                return True, ("Volt is fetching the toy. Cancel anytime." if keyboard else
+                              "Drag the toy, then Volt will fetch it. Cancel anytime.")
+        for offset in (-110, 0, 110):
+            token = PlayToken("bubble", area, self)
+            self.game["tokens"].append(token)
+            token.place(self.feet + QPointF(offset * self.scale, -150 * self.scale))
+            token.clicked.connect(lambda t=token: self.pop_bubble(t))
+            token.show()
+        self.say("Pop the bubbles!", 4)
+        return True, "Pop all three bubbles, or use Pop next bubble."
+
+    def fetch_toy(self, spot):
+        if self.game is None or self.game["kind"] != "fetch" or self.game["target"] is not None:
+            return
+        self.game["target"] = self.on_screen(spot + QPointF(0, 62 * self.scale))
+        self.interrupt()
+        self.go("fetch")
+        self.say("I'll get it!", 3)
+
+    def step_fetch(self, dt):
+        if self.game is None or self.game["kind"] != "fetch":
+            self.fly_back()
+            return
+        target = self.game["target"]
+        if target is not None and distance_to(self.feet, target) < 25 * self.scale:
+            self.finish_game()
+            self.fly_back()
+            return
+        if target is not None:
+            self.steer(target, dt, 700)
+
+    def pop_bubble(self, token=None):
+        if self.game is None or self.game["kind"] != "bubbles" or not self.game["tokens"]:
+            return
+        token = token or self.game["tokens"][0]
+        if token not in self.game["tokens"]:
+            return
+        self.game["tokens"].remove(token)
+        token.close()
+        token.deleteLater()
+        self.rig.burst("spark", 5)
+        if not self.game["tokens"]:
+            self.finish_game()
+
+    def finish_game(self):
+        if self.game is None:
+            return
+        self.clear_game()
+        now = time.time()
+        self.mind.pass_time(now)
+        self.mind.complete_play(now)
+        self.recent_interaction = "Recently: you finished a game together."
+        self.update_unlocks()
+        self.save_mind()
+        if self.companion is not None:
+            self.companion.announce("Game complete! Volt enjoyed playing with you.")
+            self.companion.refresh_system()
+        self.say("That was fun!", 4)
+        self.rig.burst("heart", 5, y=-88)
+
+    def clear_game(self):
+        self.game_timer.stop()
+        game, self.game = self.game, None
+        if game is not None:
+            for token in game["tokens"]:
+                token.close()
+                token.deleteLater()
+        if self.companion is not None:
+            self.companion.set_game_state(None)
+
+    def cancel_game(self):
+        if self.game is None:
+            return
+        fetching = self.state == "fetch"
+        self.clear_game()
+        if fetching:
+            self.fly_back()
+        self.say("Maybe later!", 3)
+        if self.companion is not None:
+            self.companion.announce("Play stopped; no game was counted.")
 
     def step_snack(self, _dt):  # chewing in mid-air
         self.feet += QPointF(0, 0.5 * math.sin(self.clock * 7))
@@ -917,6 +1373,7 @@ class Buddy(QWidget):
 
     def nap(self):
         if self.state in ("stand", "walk"):
+            self.cancel_game()
             self.interrupt()
             self.napping = True
             self.mind.rest()
@@ -930,16 +1387,21 @@ class Buddy(QWidget):
 
     def setting_changed(self, name):
         value = self.settings[name]
+        if name == "reduced_motion" and self.state == "trick":
+            self.cancel_trick()
+            self.say("Motion setting updated", 3)
+        if name == "quiet" and value:
+            self.cancel_game()
         if name in ("show_cable", "show_sign", "show_percent"):
-            self.rig.configure(self.settings)
-            if name == "show_sign":
-                self.clickable()
+            self.update_sign_visibility()
         elif name == "outfit":
             self.dress()
         elif name == "dance":
             self.wear_headphones()
         elif name == "quiet":
             self.say("Shhh..." if value else "Playtime!", 3)
+        elif name == "keep_awake":
+            self.keep_screen_on(value)
         elif name == "energy":
             self.say({"calm": "Taking it easy", "playful": "Let's play!"}.get(value, "Feeling good"), 3)
             self.next_act = self.next_walk = self.clock + 4
@@ -964,11 +1426,43 @@ class Buddy(QWidget):
             return
         QApplication.quit()
 
+    def open_companion(self):
+        if self.companion is None:
+            self.show_companion_error()
+            return
+        self.panel.pop_open()
+        try:
+            self.companion.refresh()
+        except sqlite3.Error as error:
+            self.companion.status.setText(f"Could not read Volt's companion data: {error}")
+
+    def open_care(self):
+        self.open_companion()
+        if self.companion is not None:
+            self.companion.navigation.setCurrentRow(5)
+
+    def open_trick_showcase(self):
+        self.open_care()
+        if self.companion is not None:
+            scroll = self.companion.tabs.widget(5)
+            QTimer.singleShot(0, lambda: scroll.verticalScrollBar().setValue(
+                self.companion.trick_showcase.y()))
+
+    def open_wardrobe(self):
+        self.open_companion()
+        if self.companion is not None:
+            self.companion.navigation.setCurrentRow(6)
+
+    def show_companion_error(self):
+        QMessageBox.warning(self, "Volt companion data unavailable", self.companion_error)
+
     # --- the menu -------------------------------------------------------
     def show_menu(self):
         """Stop, take a bow, and open the menu beside him."""
         if self.menu or self.held_by is not None:
             return
+        if self.game is not None and self.game["kind"] == "fetch":
+            self.cancel_game()
         self.attention()
         self.click_due = None
         resting = self.state in ("sleep", "hang")
@@ -978,7 +1472,14 @@ class Buddy(QWidget):
         elif hidden:
             things = [Item("Bring him back", "return", self.come_out)]
         else:
-            things = [Item("Do a trick", "trick", lambda: self.when_landed(self.do_trick)),
+            trick_choices = [Item("Surprise me", "trick", self.menu_trick)]
+            for trick in (TRICK_BY_NAME[name] for name in ("flip", "whirl", "skywriting", "juggle")):
+                trick_choices.append(Item(
+                    trick.title, "trick", lambda name=trick.name: self.menu_trick(name),
+                    enabled=not self.trick_unavailable(trick.name)))
+            trick_choices.append(Item("All tricks...", "trick", self.open_trick_showcase))
+            things = [Item("Do a trick", "trick", self.menu_trick,
+                           children=trick_choices),
                       Item("Release a bug", "bug", self.release_bug),
                       Item("Chase my mouse", "chase", lambda: self.when_landed(self.start_chase),
                            enabled=not self.settings.get("stay")),
@@ -986,14 +1487,25 @@ class Buddy(QWidget):
         switches = [Item("Quiet mode", "quiet", self.panel.quiet.setChecked,
                          bool(self.settings.get("quiet"))),
                     Item("Stay here", "stay", self.panel.stay.setChecked,
-                         bool(self.settings.get("stay")))]
+                         bool(self.settings.get("stay"))),
+                    Item("Keep screen on", "screen", self.panel.keep_awake.setChecked,
+                         bool(self.settings.get("keep_awake")))]
         if not hidden and not resting:
-            things.append(Item("Change outfit", "outfit", lambda: self.when_landed(self.next_outfit)))
+            things.append(Item("Wardrobe", "outfit", self.open_wardrobe))
+        focus_shortcuts = [
+            Item("15 minutes", "focus", lambda: self.start_focus(15)),
+            Item("25 minutes", "focus", lambda: self.start_focus(25)),
+            Item("45 minutes", "focus", lambda: self.start_focus(45)),
+            Item("60 minutes", "focus", lambda: self.start_focus(60)),
+        ]
         rest = [Item("Stop the timer", "focus", self.stop_focus) if self.focus else
-                Item(f"Focus for {FOCUS} minutes", "focus", self.start_focus),
+                Item(f"Focus for {FOCUS} minutes", "focus", self.start_focus,
+                     children=focus_shortcuts),
                 Item("Get ready for the night", "nap", self.prepare_night,
                      enabled=not (self.card or self.closing or self.good_night)),
-                Item("Battery panel", "battery", self.toggle_panel)]
+                Item("Care & play", "bug", self.open_care)]
+        if self.game is not None:
+            rest.append(Item("Cancel play", "quit", self.cancel_game))
         if not hidden:
             rest.append(Item("Minimize to corner", "minimize", self.minimize))
         rest.append(Item("Quit Volt", "quit", self.leave))
@@ -1014,9 +1526,31 @@ class Buddy(QWidget):
         self.menu_side = self.menu.right_side
         self.timer.setInterval(16)
 
+    def keep_screen_on(self, on):
+        """Keep the screen from turning off or locking by itself, and show it."""
+        if not self.awake.keep(on):
+            if self.menu is not None:
+                self.menu.fold()  # its switch shows the wrong thing now
+            self.panel.keep_awake.setChecked(False)
+            QTimer.singleShot(0, lambda: QMessageBox.warning(
+                self, "Volt", "This desktop didn't let Volt keep the screen on."))
+            return
+        self.say("Screen stays on" if on else "Screen can rest", 4)
+        if self.state in ("stand", "wait"):
+            act = "screen_on" if on else "screen_off"
+            self.do(act, SCREEN_TIME[act])
+
+    def screen_progress(self):
+        """How far along the little screen's animation is, or None when it isn't playing."""
+        if self.act not in SCREEN_TIME or self.state not in ("stand", "wait"):
+            return None
+        t = (self.clock - self.act_start) / self.act_time
+        return t if t < 1 else None
+
     def stop_here(self):
         """Hold still until the menu closes, hovering if he was in the air."""
-        if self.state == "trick" and (self.trick in ("whirl", "toss") or self.settings.get("stay")):
+        if self.state == "trick" and (self.trick in ("whirl", "toss", "juggle", "wingdance", "vanish")
+                                      or self.settings.get("stay")):
             self.feet = QPointF(self.trick_from)  # his feet never really left this spot
             self.state = "stand"
         self.relaunch = self.state not in ("stand", "walk")
@@ -1128,6 +1662,11 @@ class Buddy(QWidget):
 
     def set_locked(self, locked):
         self.locked = locked
+        if locked:
+            self.cancel_game()
+            self.cancel_trick()
+        if locked and getattr(self, "companion", None):
+            self.companion.reset_sampling()
         if not locked:
             self.timer.setInterval(16)
 
@@ -1196,7 +1735,6 @@ class Buddy(QWidget):
         if night and not self.night:
             self.react("bedtime")
         self.night = night
-        self.update_feeling()
         self.dress()
         if (self.mind.memory["seen"] != self.today().isoformat() and hour >= MORNING
                 and self.state == "stand" and self.away < 5):
@@ -1216,6 +1754,10 @@ class Buddy(QWidget):
     def watch(self):
         """Follow the window you're using, and notice when you go away."""
         self.check_time()
+        if self.state == "trick" and self.trick_area not in monitors():
+            self.cancel_trick()
+        if self.game is not None and self.game["area"] not in monitors():
+            self.cancel_game()
         self.wear_headphones()
         self.mind_the_timer()
         popup = self.desktop.new_popup()
@@ -1232,8 +1774,11 @@ class Buddy(QWidget):
         if window:
             hide = window.fullscreen
             if hide == self.isVisible():
+                if hide:
+                    self.cancel_trick()
                 self.setVisible(not hide)
                 if hide:
+                    self.cancel_game()
                     self.stick.hide()
                     self.bug.hide()
         if (self.isVisible() and self.clock >= self.next_lift
@@ -1246,6 +1791,7 @@ class Buddy(QWidget):
         sleepy = self.away > (NAP_AT_NIGHT if self.night else SLEEP_AFTER)
         resting = self.state == "stand" and self.act in (None, *FIDGETS)
         if sleepy and resting and not self.panel.opened:
+            self.cancel_game()
             self.interrupt()
             if self.night and not self.settings.get("stay") and not self.working:
                 self.perch = self.ceiling()
@@ -1301,9 +1847,15 @@ class Buddy(QWidget):
     # --- time -----------------------------------------------------------
     def tick(self):
         now = time.monotonic()
-        dt, self.last_tick = min(now - self.last_tick, 0.25), now
+        elapsed, self.last_tick = max(now - self.last_tick, 0.0), now
+        dt = min(elapsed, 0.25)
+        was_frozen = self.frozen or self.locked
         self.frozen = self.locked or self.desktop.screen_off()
+        if not (was_frozen or self.frozen):
+            self.mind.advance_care(elapsed)
         if self.frozen:  # nobody can see him, so do nothing at all
+            self.cancel_game()
+            self.cancel_trick()
             self.timer.setInterval(1500)
             return
         self.step(max(dt, 0.001))
@@ -1575,6 +2127,11 @@ class Buddy(QWidget):
     def pose(self, dt):
         """Pick a mood and joint targets for whatever is going on."""
         rig, info = self.rig, self.info
+        feeling = self.feeling
+        if feeling != self.last_companion_mood:
+            self.last_companion_mood = feeling
+            if self.companion is not None and self.companion.isVisible():
+                self.companion.refresh_system()
         plugged = info["plugged"]
         grounded = (self.state in ("stand", "walk", "sleep")
                     or self.state == "wait" and not self.hovering)
@@ -1585,9 +2142,9 @@ class Buddy(QWidget):
                    ear_r=droop, swing=0, spread=0, power=0, tuck=0,
                    pat=0, point=0, fan=0, hang=0, away=0,
                    glow=1 if plugged else 0,
-                   plug=1 if plugged and grounded and self.settings.get("show_cable", True) else 0)
+                   plug=1 if plugged and grounded and self.settings.get("show_cable", False) else 0)
         mood = ("worried" if low or self.offline or self.hot else "drowsy" if self.night else
-                {"sleepy": "drowsy", "content": "calm"}.get(self.feeling, self.feeling))
+                {"sleepy": "drowsy", "content": "calm"}.get(feeling, feeling))
         rig.hacking = self.act == "hack" and self.state == "stand"
         rig.flap_rate = 3.0
 
@@ -1624,7 +2181,7 @@ class Buddy(QWidget):
             if self.to_ceiling and (self.clock - self.since) / self.route[2] > 0.62:
                 aim.update(spin=180, hang=1, turn=0)  # flip over on the way up
                 mood = "drowsy"
-        elif self.state in ("chase", "hunt", "snack"):
+        elif self.state in ("chase", "hunt", "snack", "fetch"):
             aim.update(spread=1, tuck=0.8, turn=clamp(v.x() / 250, -1, 1), power=0.8,
                        spin=clamp(v.x() * 0.03, -24, 24))
             rig.flap_rate = 4.4
@@ -1634,9 +2191,41 @@ class Buddy(QWidget):
                 if self.caught:
                     mood = "bliss"
         elif self.state == "trick":
-            airborne = self.trick in ("flip", "loop")
+            airborne = TRICK_BY_NAME[self.trick].airborne
             aim.update(spread=0.9 if airborne else 0.35, tuck=1 if airborne else 0,
                        spin=rig.value["spin"], power=0.5 if self.trick == "loop" else 0)
+            if self.trick == "flip":
+                aim.update(spread=0.25, tuck=1)
+            elif self.trick == "whirl":
+                aim.update(spread=0.65, tilt=5 * math.sin(math.pi * self.trick_progress))
+            elif self.trick == "skywriting":
+                aim.update(lean=clamp(v.x() * 0.06, -22, 22), power=0.45, spread=0.9)
+                rig.flap_rate = 2.0 if self.trick_gentle else 3.5
+            elif self.trick == "juggle":
+                beat = self.trick_progress * math.tau * (1.3 if self.trick_gentle else 2.2)
+                aim.update(spread=0.6 + 0.2 * math.sin(beat), lean=5 * math.sin(beat),
+                           tilt=7 * math.sin(beat), nod=-5)
+                rig.juggle = beat
+                orb_x, _orb_y, _opacity = juggling_frame(self.trick_progress, self.trick_gentle)[0]
+                rig.look = QPointF(clamp(orb_x / 55, -1, 1), -0.8)
+            elif self.trick == "wingdance":
+                beat = self.trick_progress * math.tau * (2 if self.trick_gentle else 4)
+                intensity = 0.45 if self.trick_gentle else 1
+                rig.wingdance = beat, intensity
+                aim.update(spread=0.5 + 0.3 * math.sin(beat),
+                           lean=12 * intensity * math.sin(beat),
+                           tilt=-10 * intensity * math.sin(beat),
+                           ear_l=-12 * intensity * math.sin(beat),
+                           ear_r=-12 * intensity * math.sin(beat))
+            elif self.trick == "vanish":
+                aim.update(spread=0.55, tilt=5 * math.sin(math.pi * self.trick_progress),
+                           point=0.6, nod=-5)
+                rig.look = QPointF(0, -0.6)
+            elif self.trick == "swoop":
+                bank = math.sin(math.tau * self.trick_progress)
+                aim.update(spread=1, power=0.55, lean=bank * (8 if self.trick_gentle else 24),
+                           turn=bank, tilt=-bank * 8)
+                rig.flap_rate = 2 if self.trick_gentle else 3.5
             if self.clock - self.since < 0.18:
                 aim.update(squash=-0.22, ear_l=-18, ear_r=18)
             if self.trick == "toss":
@@ -1670,6 +2259,9 @@ class Buddy(QWidget):
             mood = "asleep"
         elif self.state == "wait":
             mood = self.pose_wait(aim)
+            if self.screen_progress() is not None:  # the menu stays open for a switch
+                aim.update(point=0, swing=0)
+                mood = self.pose_act(aim, mood)
         elif self.state == "tucked":
             alarmed = low or battery.past_limit(info, self.settings.get("limit"))
             low_now = alarmed and self.clock < self.message_until
@@ -1677,7 +2269,8 @@ class Buddy(QWidget):
             if near or low_now:
                 self.peeking = self.clock
             # Stays up a moment longer, so the sign doesn't flicker at the edge of his head.
-            peek = bool(self.note) or self.peeking is not False and self.clock - self.peeking < 0.5
+            peek = (self.focus is not None and not self.settings.get("show_sign", False)
+                    or bool(self.note) or self.peeking is not False and self.clock - self.peeking < 0.5)
             aim.update(away=0 if peek else 1, glow=0, plug=0, tilt=aim["turn"] * 5,
                        hop=7 if peek else 0)
             mood = "worried" if low else "happy" if peek else "drowsy" if self.night else "calm"
@@ -1723,6 +2316,9 @@ class Buddy(QWidget):
         rig.surge = math.sin(math.pi * t) if charging and t < 1 else 0.0
         if rig.surge and t < 0.7 and random.random() < dt * 5:
             rig.burst("charge")
+        if feeling == "grumpy":
+            mood = "grumpy"
+            rig.dizzy = False
         rig.aim(**aim)
         rig.mood(mood)
         if self.act == "dance" and self.state == "stand" and random.random() < dt * 1.5:
@@ -1730,7 +2326,8 @@ class Buddy(QWidget):
         if self.act == "munch":  # chewing
             t = (self.clock - self.act_start) / self.act_time
             if t < 0.7:
-                rig.aim(gape=0.9 * abs(math.sin(t * 22)), joy=0)
+                if feeling != "grumpy":
+                    rig.aim(gape=0.9 * abs(math.sin(t * 22)), joy=0)
                 if random.random() < dt * 9:
                     rig.burst("crumb", x=random.uniform(-6, 6), y=-58)
         big, small, icon = self.sign_text()
@@ -1867,12 +2464,28 @@ class Buddy(QWidget):
             aim.update(turn=way * 0.95, nod=-4, ear_l=-24, ear_r=24, squash=-0.05 * swell)
             rig.look = QPointF(way, -0.4)
             return "grumpy"
+        if act == "screen_off":
+            aim.update(nod=5 * swell, tilt=-5 * swell, ear_l=-14 * swell, ear_r=14 * swell)
+            rig.look = QPointF(0, 0.8)
+            return "calm" if t < 0.4 else "drowsy"
+        if act == "screen_on":  # nods off with the screen dark, until it lights up
+            if t < 0.28:
+                aim.update(nod=7, tilt=-6, ear_l=-22, ear_r=22)
+                rig.look = QPointF(0, 0.8)
+                return "drowsy"
+            if self.settings.get("reduced_motion", False):
+                return "happy"
+            up = math.sin(math.pi * (t - 0.28) / 0.72)
+            aim.update(hop=9 * abs(math.sin(math.tau * (t - 0.28) / 0.72)), spread=0.7 * up)
+            return "surprised" if t < 0.4 else "happy"
         if act == "clicked":
             aim.update(spread=0.8 * swell)
             return "happy"
         return mood
 
     def sign_text(self):
+        if self.focus and not self.settings.get("show_sign", False):
+            return self.focus_page()
         if self.note:
             part = int((self.clock - self.note_since) / NOTE_PAGE) % len(self.note)
             return self.note[part], "", "note"
@@ -1883,7 +2496,7 @@ class Buddy(QWidget):
         info = self.info
         pages = [battery.describe(info, self.settings.get("limit"))]
         if info["health"]:
-            pages.append(f"Health {info['health']}%" if self.settings.get("show_percent", True)
+            pages.append(f"Health {info['health']}%" if self.settings.get("show_percent", False)
                          else "Healthy")
         tail, hours = battery.time_left(info, self.settings.get("limit"))
         if hours is not None:
@@ -1892,7 +2505,7 @@ class Buddy(QWidget):
             pages.append(f"Limit {self.settings['limit']}%")
         elif self.settings.get("limit") == "long_life":
             pages.append("Long Life mode")
-        if self.settings.get("show_percent", True):
+        if self.settings.get("show_percent", False):
             pages = [(f"{info['percent']}%", page, "") for page in pages]
         else:
             pages = [(page, "", "") for page in pages]
@@ -1909,6 +2522,10 @@ class Buddy(QWidget):
         p.translate(self.feet - QPointF(self.pos()))
         p.scale(self.scale, self.scale)
         self.rig.paint(p)
+        t = self.screen_progress()
+        if t is not None:
+            p.translate(0, -self.rig.value["hop"])
+            paint_monitor(p, t, self.act == "screen_on", self.settings.get("reduced_motion", False))
 
     # --- mouse ----------------------------------------------------------
     def contextMenuEvent(self, _event):
@@ -2041,6 +2658,7 @@ class Buddy(QWidget):
 
     def minimize(self):
         """Fly to the corner and duck down until only his eyes show."""
+        self.cancel_game()
         self.interrupt()
         self.bug.hide()
         if self.panel.opened:
@@ -2069,6 +2687,8 @@ class Buddy(QWidget):
         self.do("yum", 1.4)
 
     def set_stay(self, stay):
+        if stay and self.game is not None and self.game["kind"] == "fetch":
+            self.cancel_game()
         self.settings["stay"] = stay
         spot = self.corner() if self.state == "tucked" else self.feet
         self.settings["feet"] = [spot.x(), spot.y()]
@@ -2104,12 +2724,31 @@ def main():
         return
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    if app.platformName().startswith("wayland") and not os.environ.get("DISPLAY"):
+        from companion_native import NativeCompanion
+
+        try:
+            companion = NativeCompanion()
+        except (sqlite3.Error, OSError) as error:
+            message = f"Could not open Volt's companion data: {error}"
+            print(message, file=sys.stderr)
+            QMessageBox.critical(None, "Volt companion data unavailable", message)
+            sys.exit(3)
+        app.setQuitOnLastWindowClosed(True)
+        companion.panel.finished.connect(app.quit)
+        signal.signal(signal.SIGUSR1, lambda *_: companion.show())
+        app.aboutToQuit.connect(companion.shutdown)
+        companion.show()
+        sys.exit(app.exec())
     try:
         buddy = Buddy()
     except RuntimeError as problem:  # not something that trying again would fix
         print(problem, file=sys.stderr)
         sys.exit(3)
-    app.aboutToQuit.connect(buddy.mind.save)
+    app.aboutToQuit.connect(buddy.cancel_game)
+    app.aboutToQuit.connect(buddy.save_mind)
+    if buddy.companion is not None:
+        app.aboutToQuit.connect(buddy.companion.shutdown)
     signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
     buddy.listen()
     app.aboutToQuit.connect(lambda: remote.address().unlink(missing_ok=True))

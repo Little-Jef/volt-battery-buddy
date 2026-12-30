@@ -12,7 +12,8 @@ NETWORK = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
            "org.freedesktop.NetworkManager")
 DISKS = ("org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
          "org.freedesktop.DBus.ObjectManager")
-SCREENSAVERS = ("org.xfce.ScreenSaver", "org.cinnamon.ScreenSaver")
+SCREENSAVERS = ("org.xfce.ScreenSaver", "org.cinnamon.ScreenSaver",
+                "org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver")
 BUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
 PLAYER, PLAYER_PATH = "org.mpris.MediaPlayer2", "/org/mpris/MediaPlayer2"  # music players and browsers
 CONNECTED = 60  # NetworkManager: 60 and 70 mean there's a working network

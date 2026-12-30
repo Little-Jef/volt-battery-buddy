@@ -1,4 +1,5 @@
 """The window that opens when you click Volt, with Battery, Computer and Volt pages."""
+import math
 import re
 import shutil
 import sys
@@ -26,7 +27,6 @@ LIMIT_NAMES = {"100": "100%", "80": "80%", "70": "70%", "auto": "Auto",
 RANGES = [(6 * 3600, "6h"), (24 * 3600, "24h"), (7 * 86400, "7d"), (None, "Health")]
 SIZES = [("small", "Small"), ("medium", "Medium"), ("large", "Large")]
 ENERGIES = [("calm", "Calm"), ("normal", "Normal"), ("playful", "Playful")]
-OUTFITS = [("auto", "Auto"), ("santa", "Santa"), ("hacker", "Hacker"), ("none", "None")]
 BEDTIMES = [(21, "9 PM"), (22, "10 PM"), (23, "11 PM"), (0, "12 AM"), (None, "Never")]
 PURPLE, INK, DIM, LINE = QColor("#bd93f9"), QColor("#f8f8f2"), QColor("#b6bfdb"), QColor("#3b3e50")
 OUT = QEasingCurve.Type.OutCubic
@@ -215,9 +215,10 @@ class Chart(QWidget):
         super().__init__()
         self.setMinimumSize(380, 170)
         self.setMouseTracking(True)
+        self.setToolTip("Shaded areas indicate gaps in recorded history.")
         self.segments, self.start, self.end = [], 0, 1
         self.limit = self.hover = None
-        self.low = 0
+        self.low, self.high = 0, 100
         self.empty = ""
         self.drawn = 1.0
         self.motion = animation(self, self.reveal, 900, QEasingCurve.Type.InOutCubic)
@@ -227,8 +228,17 @@ class Chart(QWidget):
         self.update()
 
     def show_data(self, segments, start, end, limit=None, low=0, empty=""):
-        self.segments, self.start, self.end = segments, start, end
-        self.limit, self.low, self.empty = limit, low, empty
+        self.segments = [segment for segment in segments if segment]
+        times = [t for segment in self.segments for t, _value in segment]
+        if times:
+            start, end = min(times), max(times)
+            if start == end:
+                end = start + 1
+        self.start, self.end = start, end
+        values = [value for segment in segments for _time, value in segment]
+        self.low = min(low, math.floor(min(values, default=low) / 10) * 10)
+        self.high = max(100, math.ceil(max(values, default=100) / 10) * 10)
+        self.limit, self.empty = limit, empty
         self.hover = None
         self.update()
 
@@ -240,13 +250,17 @@ class Chart(QWidget):
 
     def spot(self, t, value):
         r = self.plot()
-        return QPointF(r.left() + r.width() * (t - self.start) / max(self.end - self.start, 1),
-                       r.bottom() - r.height() * (value - self.low) / (100 - self.low))
+        span = self.end - self.start
+        return QPointF(r.left() + r.width() * (t - self.start) / (span if span > 0 else 1),
+                       r.bottom() - r.height() * (value - self.low) / (self.high - self.low))
 
     def mouseMoveEvent(self, event):
         points = [p for s in self.segments for p in s]
         x = event.position().x()
-        self.hover = min(points, key=lambda p: abs(self.spot(*p).x() - x)) if points else None
+        in_gap = any(self.spot(*left[-1]).x() < x < self.spot(*right[0]).x()
+                     for left, right in zip(self.segments, self.segments[1:]))
+        self.hover = (min(points, key=lambda p: abs(self.spot(*p).x() - x))
+                      if points and not in_gap else None)
         self.update()
 
     def leaveEvent(self, _event):
@@ -260,7 +274,7 @@ class Chart(QWidget):
         font.setPixelSize(11)
         p.setFont(font)
         r = self.plot()
-        for value in (self.low, (self.low + 100) // 2, 100):
+        for value in (self.low, (self.low + self.high) // 2, self.high):
             y = self.spot(self.start, value).y()
             p.setPen(QPen(LINE, 1))
             p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
@@ -272,6 +286,7 @@ class Chart(QWidget):
                                    Qt.AlignmentFlag.AlignRight)):
             label = time.strftime(style, time.localtime(self.start + span * i / 2))
             p.drawText(QRectF(r.left(), r.bottom() + 7, r.width(), 16), align, label)
+        self.paint_gaps(p, r)
         if self.empty:
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.empty)
         if self.limit:
@@ -283,34 +298,76 @@ class Chart(QWidget):
         if self.hover and self.drawn >= 1:
             self.paint_hover(p, r, span)
 
+    def paint_gaps(self, p, r):
+        shade = QColor(DIM)
+        shade.setAlpha(25)
+        for left, right in zip(self.segments, self.segments[1:]):
+            start = max(r.left(), self.spot(*left[-1]).x())
+            end = min(r.right(), self.spot(*right[0]).x())
+            if end > start:
+                p.fillRect(QRectF(start, r.top(), end - start, r.height()), shade)
+
+    @staticmethod
+    def smooth_path(spots):
+        path = QPainterPath(spots[0])
+        widths = [b.x() - a.x() for a, b in zip(spots, spots[1:])]
+        slopes = [(b.y() - a.y()) / width if width > 0 else None
+                  for a, b, width in zip(spots, spots[1:], widths)]
+        if not slopes:
+            return path
+        tangents = [slopes[0] or 0]
+        for i in range(1, len(spots) - 1):
+            before, after = slopes[i - 1], slopes[i]
+            if before is None or after is None or before * after <= 0:
+                tangents.append(0)
+            else:
+                # The weighted harmonic mean prevents overshooting neighboring readings.
+                w1 = 2 * widths[i] + widths[i - 1]
+                w2 = widths[i] + 2 * widths[i - 1]
+                tangents.append((w1 + w2) / (w1 / before + w2 / after))
+        tangents.append(slopes[-1] or 0)
+        for i, (a, b, width) in enumerate(zip(spots, spots[1:], widths)):
+            if width <= 0:
+                path.lineTo(b)
+            else:
+                step = width / 3
+                path.cubicTo(QPointF(a.x() + step, a.y() + tangents[i] * step),
+                             QPointF(b.x() - step, b.y() - tangents[i + 1] * step), b)
+        return path
+
     def paint_line(self, p, r):
         if not self.segments:
             return
-        # Reveal only the stretch that has data, so the pen doesn't cross empty space first.
-        first = self.spot(*self.segments[0][0]).x()
-        last = self.spot(*self.segments[-1][-1]).x()
-        edge = first + (last - first) * self.drawn
+        edge = r.left() + r.width() * self.drawn
         p.save()
-        p.setClipRect(QRectF(0, 0, edge + (4 if self.drawn >= 1 else 0), self.height()))
+        p.setClipRect(r.adjusted(-4, -4, 4, 4))
+        if self.drawn < 1:
+            p.setClipRect(QRectF(0, 0, edge, self.height()), Qt.ClipOperation.IntersectClip)
         tip = None
         for segment in self.segments:
             spots = [self.spot(*point) for point in segment]
-            path = QPainterPath(spots[0])
-            for spot in spots[1:]:
-                path.lineTo(spot)
-            p.setPen(QPen(PURPLE, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                          Qt.PenJoinStyle.RoundJoin))
+            path = self.smooth_path(spots)
+            pen = QPen(PURPLE, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                       Qt.PenJoinStyle.RoundJoin)
+            pen.setWidthF(2.5)
+            p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(path)
-            if len(segment) == 1:
+            if len(spots) == 1:
+                p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(PURPLE)
-                p.drawEllipse(spots[0], 3, 3)
-            for a, b in zip(spots, spots[1:]):
-                if a.x() <= edge <= b.x():
-                    part = (edge - a.x()) / max(b.x() - a.x(), 0.001)
-                    tip = a + (b - a) * part
+                p.drawEllipse(spots[0], 2.5, 2.5)
+            elif self.drawn < 1 and spots[0].x() <= edge <= spots[-1].x():
+                lo, hi = 0.0, 1.0
+                for _ in range(20):
+                    mid = (lo + hi) / 2
+                    if path.pointAtPercent(mid).x() < edge:
+                        lo = mid
+                    else:
+                        hi = mid
+                tip = path.pointAtPercent((lo + hi) / 2)
         p.restore()
-        if tip and self.drawn < 1:
+        if tip and self.drawn < 1 and r.contains(tip):
             glow = QColor(PURPLE)
             glow.setAlpha(70)
             p.setPen(Qt.PenStyle.NoPen)
@@ -366,12 +423,14 @@ class Panel(QWidget):
     stay_changed = pyqtSignal(bool)
     setting_changed = pyqtSignal(str)
     quit_clicked = pyqtSignal()
+    companion_clicked = pyqtSignal()
+    wardrobe_clicked = pyqtSignal()
 
     def __init__(self, settings):
         super().__init__(None, FLOATING)  # never steal typing
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowTitle("Battery Buddy")
+        self.setWindowTitle("Volt")
         self.settings = settings
         self.job = None
         self.info = None
@@ -381,6 +440,8 @@ class Panel(QWidget):
         self.origin = lambda: None       # where the panel unfolds from
         self.system = System()
         self.range = RANGES[0][0]
+        self.companion_window = None
+        self.companion_pages = []
 
         frame = QWidget(self, objectName="panel")
         frame.setStyleSheet(STYLE)
@@ -403,8 +464,11 @@ class Panel(QWidget):
         box.setSpacing(12)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Volt, your battery buddy", objectName="title"))
+        top.addWidget(QLabel("Volt, your desktop companion", objectName="title"))
         top.addStretch()
+        companion = QPushButton("Tools")
+        companion.clicked.connect(self.companion_clicked)
+        top.addWidget(companion)
         close = QPushButton("Close")
         close.clicked.connect(self.pop_close)
         top.addWidget(close)
@@ -461,7 +525,7 @@ class Panel(QWidget):
         heading = QLabel("Charge mode" if lenovo else "Stop charging at")
         box.addWidget(heading)
         if lenovo:
-            tip = ("Long Life uses the laptop's firmware-defined charge cap."
+            tip = ("Long Life uses a firmware-defined charging mode."
                    if "long_life" in battery_limit.options()
                    else "Only the Standard charge mode is available.")
         else:
@@ -518,8 +582,10 @@ class Panel(QWidget):
     def volt_page(self):
         page, box = self.blank_page()
         self.choices = {}
-        for name, key, options, usual in (("Outfit", "outfit", OUTFITS, "auto"),
-                                          ("Size", "size", SIZES, "medium"),
+        wardrobe = QPushButton("Open Volt's wardrobe")
+        wardrobe.clicked.connect(self.wardrobe_clicked)
+        box.addWidget(wardrobe)
+        for name, key, options, usual in (("Size", "size", SIZES, "medium"),
                                           ("Energy", "energy", ENERGIES, "normal"),
                                           ("Bedtime", "bedtime", BEDTIMES, 23)):
             self.choices[key] = Choice(self, options, self.settings.get(key, usual),
@@ -530,8 +596,8 @@ class Panel(QWidget):
             row.addWidget(label)
             row.addLayout(self.choices[key], 1)
             box.addLayout(row)
-        note = QLabel("Auto dresses him up for holidays. Calm moves the least and uses the "
-                      "least power.", objectName="dim")
+        note = QLabel("Holiday auto dresses him up for holidays. Calm moves the least and uses "
+                      "the least power.", objectName="dim")
         note.setWordWrap(True)
         box.addWidget(note)
         box.addSpacing(4)
@@ -543,21 +609,29 @@ class Panel(QWidget):
         self.dance.toggled.connect(lambda on: self.set_option("dance", on))
         self.stay = QCheckBox("Stay where I put you", checked=self.settings.get("stay", False))
         self.stay.toggled.connect(self.stay_changed)
+        self.keep_awake = QCheckBox("Keep the screen on",
+                                    checked=self.settings.get("keep_awake", False))
+        self.keep_awake.setToolTip("Stop the screen turning off or locking by itself while Volt is running.")
+        self.keep_awake.toggled.connect(lambda on: self.set_option("keep_awake", on))
         self.show_cable = QCheckBox("Show charging cable",
-                                    checked=self.settings.get("show_cable", True))
+                                    checked=self.settings.get("show_cable", False))
         self.show_cable.toggled.connect(lambda on: self.set_option("show_cable", on))
         self.show_sign = QCheckBox("Show battery sign",
-                                   checked=self.settings.get("show_sign", True))
+                                   checked=self.settings.get("show_sign", False))
         self.show_sign.toggled.connect(lambda on: self.set_option("show_sign", on))
         self.show_percent = QCheckBox("Show battery percentage",
-                                      checked=self.settings.get("show_percent", True))
+                                      checked=self.settings.get("show_percent", False))
         self.show_percent.toggled.connect(lambda on: self.set_option("show_percent", on))
+        self.reduced_motion = QCheckBox("Gentler trick animations",
+                                        checked=self.settings.get("reduced_motion", False))
+        self.reduced_motion.setToolTip("Reduce movement, rotation and effects during Volt's tricks.")
+        self.reduced_motion.toggled.connect(lambda on: self.set_option("reduced_motion", on))
         if "autostart" not in self.settings:  # on by default, until you untick it
             self.set_autostart(True)
         login = QCheckBox("Start at login", checked=AUTOSTART.exists())
         login.toggled.connect(self.set_autostart)
-        for tick in (self.quiet, self.dance, self.stay, self.show_cable,
-                     self.show_sign, self.show_percent, login):
+        for tick in (self.quiet, self.dance, self.stay, self.keep_awake, self.show_cable,
+                     self.show_sign, self.show_percent, self.reduced_motion, login):
             box.addWidget(tick)
         box.addStretch()
         row = QHBoxLayout()
@@ -571,7 +645,13 @@ class Panel(QWidget):
         return page
 
     def turn_to(self, page):
-        self.pages.setCurrentIndex(page)
+        if self.companion_window is not None:
+            target = self.companion_pages[page]
+            if self.companion_window.tabs.currentIndex() != target:
+                self.companion_window.navigation.setCurrentRow(target)
+                return
+        else:
+            self.pages.setCurrentIndex(page)
         self.gauge_timer.stop()
         if page == 0:
             self.chart.replay()
@@ -582,6 +662,35 @@ class Panel(QWidget):
         else:
             self.memories.setText("\n".join(self.about()))
 
+    def attach_companion(self, companion):
+        self.companion_window = companion
+        for title, description in (
+                ("Battery", "Charge, health and battery controls."),
+                ("Computer", "See what your computer is working on."),
+                ("Volt settings", "Make your companion feel at home.")):
+            page = self.pages.widget(0)
+            self.pages.removeWidget(page)
+            page.setObjectName("legacyPage")
+            page.layout().setContentsMargins(18, 18, 18, 18)
+            self.companion_pages.append(companion.add_page(title, description, page))
+        companion.tabs.currentChanged.connect(self.companion_page_changed)
+        companion.visibility_changed.connect(self.companion_visibility_changed)
+
+    def companion_page_changed(self, index):
+        if index in self.companion_pages:
+            self.turn_to(self.companion_pages.index(index))
+        else:
+            self.gauge_timer.stop()
+
+    def companion_visibility_changed(self, visible):
+        self.opened = visible
+        if visible:
+            if self.info:
+                self.refresh(self.info)
+            self.companion_page_changed(self.companion_window.tabs.currentIndex())
+        else:
+            self.gauge_timer.stop()
+
     def set_option(self, name, value):
         self.settings[name] = value
         battery.save_settings(self.settings)
@@ -590,6 +699,17 @@ class Panel(QWidget):
     # --- opening and closing --------------------------------------------
     def pop_open(self):
         """Unfold from Volt's sign to the center of the monitor he's on."""
+        if self.companion_window is not None:
+            if not self.companion_window.isVisible():
+                area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
+                window = self.companion_window
+                window.resize(min(window.width(), area.width()), min(window.height(), area.height()))
+                window.move(area.center() - window.rect().center())
+                self.refresh_chart()
+            self.companion_window.show()
+            self.companion_window.raise_()
+            self.companion_window.activateWindow()
+            return
         if not self.isVisible():
             self.area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
             self.adjustSize()
@@ -601,6 +721,9 @@ class Panel(QWidget):
         self.animate(True)
 
     def pop_close(self):
+        if self.companion_window is not None:
+            self.companion_window.hide()
+            return
         if self.isVisible():
             self.animate(False)
 

@@ -41,11 +41,50 @@ The [README](README.md#for-developers) lists what each file does. A few things t
 - **Volt stays light.** He runs all day, on battery too, so avoid work that repeats when nothing has changed.
 - **He uses only Python and PyQt6,** so he's easy to install.
 
+### Companion data and desktop testing
+
+The companion uses SQLite in the existing user data folder. System samples,
+including connection names, are enabled by default and pruned after 30 days
+while Volt runs; tasks, reminders and completed focus sessions have separate
+lifetimes. Do not collect application or website history. Keep history pause and
+deletion behavior consistent, including Volt's separate battery-health CSV.
+UPower history and exported files are not managed by the delete control.
+
+Tests should use temporary data, fake counters and simulated hardware, never write
+to real firmware, and exercise missing services and storage failures. Test reminder
+dialog fallback as well as notifications. Report the desktop, compositor and
+session type, and distinguish actual desktop testing from mocks. The native
+Wayland fallback is a normal dashboard with an opt-in experimental layer-shell
+pet. Its movement and input region were exercised on headless Sway; the
+unsupported-compositor fallback was exercised on headless Weston. Neither has
+been verified in actual KDE or GNOME desktop sessions. Native global desktop
+capabilities must not be claimed without a tested backend. Lenovo `Long_Life`
+is an unverified firmware mode, not a guaranteed numerical charge cap.
+
+Companion needs and milestone unlocks live in `mind.json`. Need decay uses
+running monotonic time and must pause when locked or screen-off, with no offline
+catch-up or friendship penalty. Count treats only on consumption and games only
+on completion; exercise cancellation, keyboard alternatives, monitor changes and
+write failures. Headless Qt tests do not verify a real desktop's input masks,
+stacking or lock detection. Keep native Wayland's unsupported care and play
+controls disabled and explicitly labeled.
+
+[Qt documents](https://doc.qt.io/qt-6/application-windows.html#wayland-peculiarities)
+that normal XDG Shell clients generally cannot position their top-level windows.
+[LayerShellQt](https://invent.kde.org/plasma/layer-shell-qt) targets the
+`wlr-layer-shell` protocol, which requires compositor support; it is not a
+drop-in, verified PyQt solution for every desktop. The optional pet requires
+`wayland-info`, compatible QtQml/QtQuick Python bindings and QML modules, and
+the LayerShellQt QML module. Keep the existing XWayland pet as the default where
+an X11 display is available until native behavior and packaging are tested on
+actual desktops.
+
 ## A good first change: a new outfit
 
-1. In `outfits.py`, write a function that draws it, like `draw_party_hat`, and add its name in `draw_headwear`.
-2. Add it to `OUTFITS` in `panel.py`, so people can choose it.
-3. Add it to `order` in `next_outfit` in `buddy.py`, so it's in the right-click menu's rotation.
+1. In `outfits.py`, draw it using the appropriate clothing or headwear hook.
+2. Add its key and label to `WARDROBE` and its description to `STORIES`. For an unlockable look, define its
+   milestone in `MILESTONES` and show a concise requirement in the wardrobe.
+3. Check rendering at different sizes and poses, including the sign and headphones.
 4. For a holiday outfit, add its dates to `for_today` in `outfits.py`, and what he says to `FESTIVE` in `buddy.py`.
 
 Please include a picture of him wearing it in your pull request.

@@ -99,6 +99,7 @@ class Desktop:
             x11, "XTranslateCoordinates", integer, ptr, ulong, ulong, integer, integer,
             c.POINTER(integer), c.POINTER(integer), c.POINTER(ulong))
         self._idle = _function(xss, "XScreenSaverQueryInfo", integer, ptr, ulong, c.POINTER(_Idle))
+        self._suspend = _function(xss, "XScreenSaverSuspend", None, ptr, integer)
         self._shape = _function(xext, "XShapeCombineRectangles", None, ptr, ulong, integer,
                                 integer, integer, c.POINTER(_Rect), integer, integer, integer)
         self._send = _function(x11, "XSendEvent", integer, ptr, ulong, integer, c.c_long,
@@ -201,6 +202,14 @@ class Desktop:
         self._sync(self.display, 0)
         if not self._power_level(self.display, 3):
             return False
+        self._sync(self.display, 0)
+        return True
+
+    def hold_screen(self, on):
+        """Keep X11 from blanking the screen when idle. False if this desktop leaves that out."""
+        if not self.has_idle:
+            return False
+        self._suspend(self.display, on)
         self._sync(self.display, 0)
         return True
 

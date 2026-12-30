@@ -58,7 +58,7 @@ for library in ("libX11.so.6", "libXss.so.1", "libXext.so.6"):
         required.append(library)
 if (os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY")
         and not shutil.which("Xwayland")):
-    required.append("Xwayland")
+    optional.append("Xwayland")
 optional.extend(tool for tool in ("gdbus", "upower", "pkexec") if not shutil.which(tool))
 
 release = {}
@@ -163,6 +163,9 @@ if [ -n "$optional" ]; then
     case " $optional " in
         *" pkexec "*) echo "Changing the charge limit from Volt needs pkexec and PolicyKit." ;;
     esac
+    case " $optional " in
+        *" Xwayland "*) echo "Without XWayland, Volt uses a limited native dashboard if Qt Wayland is available." ;;
+    esac
     if [ -n "$optional_packages" ] && [ -n "$package_command" ]; then
         echo "Install optional integrations with: $package_command $optional_packages"
     fi
@@ -186,7 +189,7 @@ cat > "$menu" <<ENTRY
 [Desktop Entry]
 Type=Application
 Name=Volt
-Comment=Your battery buddy
+Comment=Your Linux desktop companion
 Exec="$app/start.sh"
 Icon=$app/volt.png
 Categories=Utility;
@@ -199,6 +202,7 @@ echo "Volt is installed. Find him in your applications menu, or run:"
 echo "    \"$app/start.sh\" &"
 echo
 echo "To talk to him from a terminal:  volt say \"Hello!\"   (or volt --help)"
+echo "The volt command needs the X11/XWayland pet; it is unavailable in native dashboard mode."
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) echo "If that isn't found, log out and in again, or run $command" ;;

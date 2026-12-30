@@ -16,20 +16,23 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import QObject, QPoint, QPointF, QRect, Qt, pyqtSignal  # noqa: E402
+from PyQt6 import sip  # noqa: E402
 from PyQt6.QtGui import QCursor, QImage, QPainter  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 import battery  # noqa: E402
 import battery_limit  # noqa: E402
 import buddy  # noqa: E402
 import desktop  # noqa: E402
 import night  # noqa: E402
+import outfits  # noqa: E402
 import panel  # noqa: E402
 import system  # noqa: E402
 from desktop import Window  # noqa: E402
+from menu import Menu  # noqa: E402
 from mind import Mind  # noqa: E402
-from rig import MOODS, SPRINGS, Rig  # noqa: E402
+from rig import FACE, MOODS, SPRINGS, Rig  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 BATTERY = {"percent": 60, "status": "Discharging", "plugged": False, "health": 86,
@@ -83,6 +86,17 @@ class PretendDesktop:
         return popup
 
 
+class PretendAwake:
+    works = True
+
+    def __init__(self, _desktop):
+        self.on = False
+
+    def keep(self, on):
+        self.on = on and self.works
+        return self.works or not on
+
+
 class PretendSenses(QObject):
     online_changed = pyqtSignal(bool)
     drive_added = pyqtSignal(str)
@@ -123,6 +137,135 @@ class DPMSTest(unittest.TestCase):
                 self.assertEqual(screen.turn_screen_off(), expected)
 
 
+class ChartTest(unittest.TestCase):
+    def test_health_line_includes_values_outside_the_default_range(self):
+        chart = panel.Chart()
+        chart.resize(400, 180)
+        points = [(0, 110), (50, 40), (100, 105)]
+        chart.show_data([points], 0, 100, low=50)
+        self.assertEqual((chart.low, chart.high), (40, 110))
+        image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        chart.paint_line(painter, chart.plot())
+        painter.end()
+        for point in points:
+            with self.subTest(point=point):
+                position = chart.spot(*point)
+                self.assertTrue(chart.plot().contains(position))
+                self.assertGreater(image.pixelColor(round(position.x()), round(position.y())).alpha(), 0)
+
+    def test_line_preserves_gaps_and_clips_at_the_plot_boundary(self):
+        chart = panel.Chart()
+        chart.resize(400, 180)
+        chart.show_data([[(-10, 70), (25, 70)], [(75, 70), (110, 70)]], 0, 100)
+        self.assertEqual((chart.low, chart.high), (0, 100))
+        image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        chart.paint_line(painter, chart.plot())
+        painter.end()
+        y = round(chart.spot(0, 70).y())
+        self.assertGreater(image.pixelColor(round(chart.spot(10, 70).x()), y).alpha(), 0)
+        self.assertEqual(image.pixelColor(round(chart.spot(50, 70).x()), y).alpha(), 0)
+        self.assertGreater(image.pixelColor(round(chart.spot(90, 70).x()), y).alpha(), 0)
+        self.assertEqual(image.pixelColor(round(chart.plot().left()) - 6, y).alpha(), 0)
+        self.assertEqual(image.pixelColor(round(chart.plot().right()) + 6, y).alpha(), 0)
+
+    def test_recorded_history_fills_plot_for_different_time_spans_and_widths(self):
+        for width, start, end in ((400, 20, 80), (900, 49.9, 50.1)):
+            with self.subTest(width=width, start=start, end=end):
+                chart = panel.Chart()
+                chart.resize(width, 180)
+                chart.show_data([[(start, 70), (end, 70)]], 0, 100)
+                self.assertAlmostEqual(chart.spot(start, 70).x(), chart.plot().left())
+                self.assertAlmostEqual(chart.spot(end, 70).x(), chart.plot().right())
+                image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+                image.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(image)
+                chart.paint_line(painter, chart.plot())
+                painter.end()
+                y = round(chart.spot(start, 70).y())
+                self.assertGreater(image.pixelColor(round(chart.plot().left()), y).alpha(), 0)
+                self.assertGreater(image.pixelColor(round(chart.plot().center().x()), y).alpha(), 0)
+                self.assertGreater(image.pixelColor(round(chart.plot().right()), y).alpha(), 0)
+
+    def test_animation_reveals_the_fitted_line_from_left_to_right(self):
+        chart = panel.Chart()
+        chart.resize(400, 180)
+        chart.show_data([[(20, 70), (80, 70)]], 0, 100)
+        chart.drawn = 0.5
+        image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        chart.paint_line(painter, chart.plot())
+        painter.end()
+        y = round(chart.spot(20, 70).y())
+        self.assertGreater(image.pixelColor(round(chart.spot(35, 70).x()), y).alpha(), 0)
+        self.assertEqual(image.pixelColor(round(chart.spot(65, 70).x()), y).alpha(), 0)
+
+    def test_smooth_line_does_not_overshoot_recorded_values(self):
+        spots = [QPointF(0, 70), QPointF(20, 90), QPointF(50, 20),
+                 QPointF(55, 80), QPointF(100, 70)]
+        path = panel.Chart.smooth_path(spots)
+        for i in range(1001):
+            point = path.pointAtPercent(i / 1000)
+            for left, right in zip(spots, spots[1:]):
+                if left.x() <= point.x() <= right.x():
+                    self.assertGreaterEqual(point.y(), min(left.y(), right.y()) - 0.001)
+                    self.assertLessEqual(point.y(), max(left.y(), right.y()) + 0.001)
+                    break
+            else:
+                self.fail(f"Point outside recorded time range: {point}")
+
+    def test_gap_is_shaded_and_does_not_show_a_nearest_reading(self):
+        chart = panel.Chart()
+        chart.resize(400, 180)
+        chart.show_data([[(0, 70), (25, 70)], [(75, 70), (100, 70)]], 0, 100)
+        image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        chart.paint_gaps(painter, chart.plot())
+        painter.end()
+        y = round(chart.plot().center().y())
+        self.assertEqual(image.pixelColor(round(chart.spot(10, 70).x()), y).alpha(), 0)
+        self.assertGreater(image.pixelColor(round(chart.spot(50, 70).x()), y).alpha(), 0)
+        self.assertEqual(image.pixelColor(round(chart.spot(90, 70).x()), y).alpha(), 0)
+        chart.mouseMoveEvent(mock.Mock(position=lambda: chart.spot(50, 70)))
+        self.assertIsNone(chart.hover)
+        chart.mouseMoveEvent(mock.Mock(position=lambda: chart.spot(25, 70)))
+        self.assertEqual(chart.hover, (25, 70))
+
+    def test_only_isolated_readings_have_permanent_markers(self):
+        chart = panel.Chart()
+        chart.resize(400, 180)
+        chart.show_data([[(0, 70), (25, 70)], [(75, 70)]], 0, 100)
+        image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        chart.paint_line(painter, chart.plot())
+        painter.end()
+        y = round(chart.spot(0, 70).y())
+        self.assertEqual(image.pixelColor(round(chart.spot(25, 70).x()), y - 2).alpha(), 0)
+        self.assertGreater(image.pixelColor(round(chart.spot(75, 70).x()), y - 2).alpha(), 0)
+
+    def test_empty_and_single_point_history(self):
+        chart = panel.Chart()
+        chart.resize(400, 180)
+        chart.show_data([[]], 0, 100)
+        self.assertEqual((chart.segments, chart.start, chart.end), ([], 0, 100))
+        chart.show_data([[(50, 70)]], 0, 100)
+        self.assertEqual(chart.spot(50, 70).x(), chart.plot().left())
+        image = QImage(chart.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        chart.paint_line(painter, chart.plot())
+        painter.end()
+        self.assertGreater(image.pixelColor(round(chart.plot().left()),
+                                            round(chart.spot(50, 70).y())).alpha(), 0)
+
+
 class VoltTest(unittest.TestCase):
     def setUp(self):
         random.seed(1)
@@ -134,6 +277,7 @@ class VoltTest(unittest.TestCase):
         self.battery = dict(BATTERY)
         battery.read = lambda: dict(self.battery)
         buddy.Desktop, buddy.Senses = PretendDesktop, PretendSenses
+        buddy.Awake = PretendAwake
         self.offer_limits("100", "80", "70", "auto")  # whatever this computer is
         buddy.Buddy.hour = staticmethod(lambda: self.hour)
         self.hour = 14
@@ -143,9 +287,28 @@ class VoltTest(unittest.TestCase):
         buddy.Buddy.seconds = lambda volt: volt.clock + self.skipped
         self.volt = buddy.Buddy()
         self.volt.timer.stop()
+        self.default_battery_visuals = (
+            self.volt.rig.show_sign, self.volt.rig.show_percent, self.volt.rig.show_cable,
+            self.volt.panel.show_sign.isChecked(), self.volt.panel.show_percent.isChecked(),
+            self.volt.panel.show_cable.isChecked())
+        for switch in (self.volt.panel.show_sign, self.volt.panel.show_percent,
+                       self.volt.panel.show_cable):
+            switch.setChecked(True)
         self.volt.show()
         self.area = self.volt.area()
         self.canvas = QImage(290, 290, QImage.Format.Format_ARGB32_Premultiplied)
+
+    def tearDown(self):
+        if sip.isdeleted(self.volt):
+            return
+        popup = QApplication.activePopupWidget()
+        if isinstance(popup, Menu):
+            popup.close()
+            QTest.qWait(150)
+        if self.volt.companion is not None:
+            self.volt.companion.shutdown()
+            self.volt.companion.close()
+        self.volt.close()
 
     def offer_limits(self, *limits):
         patch = mock.patch.object(battery_limit, "options", lambda: limits)
@@ -533,7 +696,7 @@ class VoltTest(unittest.TestCase):
         self.run_for(6)
         self.volt.toggle_panel()
         QTest.qWait(600)
-        self.assertTrue(right.contains(self.volt.panel.geometry().center()))
+        self.assertTrue(right.contains(self.volt.companion.geometry().center()))
 
     def test_monitors_above_each_other(self):
         self.volt.next_walk = 1e9
@@ -593,11 +756,11 @@ class VoltTest(unittest.TestCase):
     def test_hacker_types_on_his_sign(self):
         self.run_for(3)
         self.volt.show_menu()
-        self.pick("Change outfit")
-        self.assertEqual(self.volt.settings["outfit"], "santa")
-        self.run_for(3)
-        self.volt.next_outfit()
-        self.assertTrue(self.volt.panel.choices["outfit"].buttons["hacker"].isChecked())
+        self.pick("Wardrobe")
+        self.assertEqual(self.volt.companion.page_title.text(), "Wardrobe")
+        self.volt.companion.wardrobe_buttons["hacker"].click()
+        self.assertEqual(self.volt.settings["outfit"], "hacker")
+        self.volt.panel.pop_close()
         self.run_for(4)
         self.assertIn("hack", self.volt.ideas())
         self.volt.hack = ("whoami", "volt")
@@ -624,6 +787,55 @@ class VoltTest(unittest.TestCase):
             self.volt.feel_event("pet")
         self.assertEqual(self.volt.message[0], "Okay, friends!")
 
+    def test_grumpy_mood_persists_through_actions_and_open_panel(self):
+        self.run_for(3)
+        self.volt.mind.memory["joy"] = 0.1
+        self.volt.act, self.volt.act_start, self.volt.act_time = "hop", self.volt.clock, 1
+        self.volt.pose(0.016)
+        self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
+        self.volt.act = None
+        self.volt.panel.opened = True
+        self.volt.pose(0.016)
+        self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
+
+    def test_mood_stays_in_sync_through_care_decay_and_size_changes(self):
+        self.run_for(3)
+        self.volt.mind.memory.update(joy=0.35, fullness=30.001, playfulness=70.0)
+        self.volt.open_companion()
+        self.assertIn("content", self.volt.companion.mood_badge.text())
+        self.volt.next_watch = self.volt.clock + 100
+        self.volt.mind.advance_care(3.6)
+        self.volt.pose(0.016)
+        self.assertEqual(self.volt.feeling, "grumpy")
+        self.assertIn("grumpy", self.volt.companion.mood_badge.text())
+        for size in ("small", "large"):
+            self.volt.panel.choices["size"].buttons[size].click()
+
+            def check_mood(_time):
+                self.assertEqual(self.volt.companion_state()["mood"], "grumpy")
+                self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
+
+            self.run_for(2, each=check_mood)
+            self.assertGreater(self.volt.rig.value["brow"], 10)
+            self.assertLess(self.volt.rig.value["curve"], 0)
+        self.volt.mind.memory.update(joy=0.9, fullness=70.0)
+        self.volt.pose(0.016)
+        self.assertEqual(self.volt.feeling, "cheerful")
+        self.assertIn("cheerful", self.volt.companion.mood_badge.text())
+        self.assertNotEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
+
+    def test_grumpy_expression_survives_dizziness_and_chewing(self):
+        self.run_for(3)
+        self.volt.mind.memory["joy"] = 0.1
+        self.volt.go("dizzy")
+        self.volt.pose(0.016)
+        self.assertFalse(self.volt.rig.dizzy)
+        self.volt.go("stand")
+        self.volt.do("munch", 2)
+        self.volt.clock += 0.5
+        self.volt.pose(0.016)
+        self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
+
     def test_feelings_fade_but_friendship_lasts(self):
         folder = Path(tempfile.mkdtemp())
         m = Mind(folder / "mind.json")
@@ -645,6 +857,147 @@ class VoltTest(unittest.TestCase):
         self.assertEqual((damaged["joy"], damaged["bond"]), (0.6, 0.4))
         (folder / "mind.json").write_text("not json")
         self.assertEqual(Mind(folder / "mind.json").memory["pets"], 0)
+
+    def test_companion_needs_migrate_persist_and_do_not_age_offline(self):
+        folder = Path(tempfile.mkdtemp())
+        path = folder / "mind.json"
+        path.write_text('{"joy": 0.8, "bond": 0.5, "pets": 9}')
+        mind = Mind(path)
+        self.assertEqual((mind.memory["fullness"], mind.memory["playfulness"]), (70, 70))
+        mind.advance_care(1800)
+        self.assertEqual((mind.memory["fullness"], mind.memory["playfulness"]), (65, 65))
+        mind.feel("treat", 100)
+        mind.complete_play(100)
+        mind.unlock("stargazer")
+        mind.save()
+        restored = Mind(path)
+        restored.pass_time(100 + 100 * 86400)
+        self.assertEqual((restored.memory["fullness"], restored.memory["playfulness"]), (85, 85))
+        self.assertEqual((restored.memory["bond"], restored.memory["pets"]), (mind.memory["bond"], 9))
+        self.assertEqual(restored.memory["unlocks"], ["stargazer"])
+        restored.advance_care(1000000)
+        self.assertEqual(restored.memory["fullness"], 0)
+        for _ in range(10):
+            restored.feel("treat", 100)
+            restored.complete_play(100)
+        self.assertEqual((restored.memory["fullness"], restored.memory["playfulness"]), (100, 100))
+
+    def test_care_runtime_pauses_when_locked(self):
+        self.volt.last_tick = 100
+        with mock.patch.object(buddy.time, "monotonic", return_value=200):
+            self.volt.tick()
+        current = self.volt.mind.memory["fullness"]
+        self.volt.set_locked(True)
+        with mock.patch.object(buddy.time, "monotonic", return_value=1200):
+            self.volt.tick()
+        self.volt.set_locked(False)
+        with mock.patch.object(buddy.time, "monotonic", return_value=1300):
+            self.volt.tick()
+        self.assertEqual(self.volt.mind.memory["fullness"], current)
+
+    def test_treats_count_only_when_eaten_and_cannot_count_twice(self):
+        self.run_for(3)
+        self.assertTrue(self.volt.care_action("berry")[0])
+        self.volt.companion.cancel_treat_requested.emit()
+        self.assertEqual(self.volt.mind.memory["treats"], 0)
+        self.assertFalse(self.volt.bug.isVisible())
+        for kind in ("bug", "berry", "star"):
+            self.volt.go("stand")
+            self.volt.act = None
+            before = self.volt.mind.memory["treats"]
+            success, _message = self.volt.care_action(kind)
+            self.assertTrue(success)
+            self.assertEqual(self.volt.mind.memory["treats"], before)
+            self.volt.eat()
+            self.volt.eat()
+            self.assertEqual(self.volt.mind.memory["treats"], before + 1)
+        self.assertEqual(self.volt.settings["bugs_eaten"], 1)
+        self.assertIn("raincoat", self.volt.mind.memory["unlocks"])
+
+    def test_bubbles_reward_only_completed_games_and_keyboard_control_works(self):
+        self.run_for(3)
+        self.volt.mind.memory["playfulness"] = 40
+        self.volt.dashboard_play("bubbles")
+        self.assertTrue(self.volt.companion.pop_button.isEnabled())
+        self.volt.companion.pop_button.click()
+        self.volt.cancel_game()
+        self.assertEqual(self.volt.mind.memory["plays"], 0)
+        self.volt.dashboard_play("bubbles")
+        for _ in range(4):
+            self.volt.companion.pop_button.click()
+        self.volt.finish_game()
+        self.assertEqual(self.volt.mind.memory["plays"], 1)
+        self.assertEqual(self.volt.mind.memory["playfulness"], 60)
+        self.assertFalse(self.volt.companion.pop_button.isEnabled())
+        self.assertIsNone(self.volt.game)
+
+    def test_keyboard_fetch_finishes_and_tokens_stay_on_screen(self):
+        self.run_for(3)
+        success, _message = self.volt.start_game("fetch", keyboard=True)
+        self.assertTrue(success)
+        token = self.volt.game["tokens"][0]
+        self.assertTrue(self.area.contains(token.geometry()))
+        self.run_for(8)
+        self.assertIsNone(self.volt.game)
+        self.assertEqual(self.volt.mind.memory["plays"], 1)
+
+    def test_game_cancels_when_locked_or_monitor_disappears(self):
+        self.run_for(3)
+        self.assertTrue(self.volt.start_game("bubbles")[0])
+        self.volt.set_locked(True)
+        self.assertIsNone(self.volt.game)
+        self.volt.set_locked(False)
+        self.assertTrue(self.volt.start_game("bubbles")[0])
+        with mock.patch.object(buddy, "monitors", return_value=[]):
+            self.volt.watch()
+        self.assertIsNone(self.volt.game)
+        self.assertEqual(self.volt.mind.memory["plays"], 0)
+
+    def test_game_menu_fits_on_screen_and_can_cancel(self):
+        self.run_for(3)
+        self.assertTrue(self.volt.start_game("bubbles")[0])
+        self.volt.show_menu()
+        card = self.volt.menu.geometry().adjusted(18, 18, -18, -18)
+        self.assertTrue(self.area.contains(card))
+        self.pick("Cancel play")
+        self.assertIsNone(self.volt.game)
+
+    def test_game_cancels_on_fullscreen_focus_and_quiet(self):
+        self.run_for(3)
+        self.assertTrue(self.volt.start_game("bubbles")[0])
+        self.window(fullscreen=True)
+        self.volt.watch()
+        self.assertIsNone(self.volt.game)
+        self.volt.desktop.front = None
+        self.volt.show()
+        self.assertTrue(self.volt.start_game("bubbles")[0])
+        self.volt.start_focus()
+        self.assertIsNone(self.volt.game)
+        self.volt.stop_focus()
+        self.volt.go("stand")
+        self.assertTrue(self.volt.start_game("bubbles")[0])
+        self.volt.panel.quiet.setChecked(True)
+        self.assertIsNone(self.volt.game)
+        self.assertEqual(self.volt.mind.memory["plays"], 0)
+
+    def test_outfit_milestones_and_previously_selected_outfit(self):
+        self.run_for(3)
+        self.assertFalse(self.volt.choose_outfit("aviator"))
+        for _ in range(5):
+            self.assertTrue(self.volt.care_action("pet")[0])
+        self.assertTrue(self.volt.choose_outfit("aviator"))
+        self.assertEqual(battery.load_settings()["outfit"], "aviator")
+        self.assertIn("aviator", Mind(self.volt.mind.path).memory["unlocks"])
+        self.volt.settings["outfit"] = "stargazer"
+        self.volt.update_unlocks()
+        self.assertTrue(self.volt.outfit_available("stargazer"))
+
+    def test_memory_write_failure_is_reported_without_crashing(self):
+        self.run_for(3)
+        with mock.patch.object(self.volt.mind, "save", side_effect=OSError("disk full")):
+            with self.assertLogs(level="ERROR"):
+                self.volt.dashboard_care("pet")
+        self.assertIn("disk full", self.volt.companion.status.text())
 
     def test_gets_sleepy_towards_bedtime(self):
         m = self.volt.mind
@@ -734,7 +1087,7 @@ class VoltTest(unittest.TestCase):
         for trick in buddy.TRICKS:
             self.run_for(8)
             self.volt.next_walk = 1e9
-            if trick == "loop" and not self.volt.can_loop():
+            if self.volt.trick_unavailable(trick):
                 self.assertFalse(self.volt.told("trick", trick)[0])
                 continue
             self.assertTrue(self.volt.told("trick", trick)[0])
@@ -749,6 +1102,9 @@ class VoltTest(unittest.TestCase):
         self.assertFalse(self.volt.told("outfit", "tuxedo")[0])
         self.assertFalse(self.volt.told("sing")[0])
         self.assertEqual(self.volt.told("status"), (True, "Volt: here, feeling content"))
+        for outfit in ("gardener", "artist", "dreamer"):
+            self.assertTrue(self.volt.told("outfit", outfit)[0])
+            self.assertEqual(battery.load_settings()["outfit"], outfit)
 
     def test_dances_to_music_with_breaks(self):
         self.volt.next_walk = 1e9
@@ -791,13 +1147,14 @@ class VoltTest(unittest.TestCase):
         self.volt.senses.play(True)
         self.run_for(6)
         self.assertEqual((self.volt.feet.y(), self.volt.perch.window), (self.area.bottom() + 1, None))
-        self.assertEqual(self.volt.rig.page[:2], ("25 min", "Focus"))
+        self.assertRegex(self.volt.rig.page[0], r"^\d{2}:\d{2}$")
+        self.assertEqual(self.volt.rig.page[1], "Focus")
         spot, self.volt.next_walk, self.volt.next_act = QPointF(self.volt.feet), 0, 0
         self.volt.desktop.popup = (300, 40)
         signs = self.signs_during(100)
         self.assertEqual((self.volt.state, self.volt.feet), ("stand", spot))
         self.assertFalse(signs & {"dance", "huff", "hop", "Ooh, music!"})
-        self.assertIn("24 min left", self.volt.told("status")[1])
+        self.assertRegex(self.volt.told("status")[1], r"timer has \d{2}:\d{2} left")
         self.skipped += 24 * 60
         signs = set()
         seen = self.run_for(6, each=lambda _t: signs.add(self.volt.sign_text()[0]))
@@ -816,12 +1173,194 @@ class VoltTest(unittest.TestCase):
         self.assertFalse(self.volt.told("focus", "stop")[0])
         self.volt.show_menu()
         self.pick("Focus for 25 minutes")
+        self.volt.menu.choose_flyout(1)
         self.run_for(5)
         self.assertEqual((self.volt.state, self.volt.sign_text()[1]), ("stand", "Focus"))
         self.volt.show_menu()
         self.pick("Stop the timer")
         self.run_for(5)
         self.assertEqual((self.volt.focus, self.volt.sign_text()[0]), (None, "60%"))
+
+    def test_focus_countdown_updates_to_minutes_and_seconds(self):
+        self.volt.start_focus(1)
+        self.assertEqual(self.volt.companion.focus_countdown.current.text(), "01:00")
+        _kind, _start, end = self.volt.focus
+        self.skipped += end - self.volt.seconds() - 9.2
+        self.volt.mind_the_timer()
+        self.assertEqual(self.volt.companion.focus_countdown.current.text(), "00:10")
+
+    def test_focus_sign_is_visible_without_battery_sign_until_timer_ends(self):
+        self.volt.panel.show_sign.setChecked(False)
+        self.volt.rig.page = self.volt.rig.next_page = ("60%", "On battery", 60, "")
+        self.volt.note = ["A queued message"]
+        with mock.patch.object(self.volt.desktop, "catch_clicks_in") as clicks:
+            self.volt.start_focus(1)
+            self.assertFalse(self.volt.settings["show_sign"])
+            self.assertTrue(self.volt.rig.show_sign)
+            self.assertEqual(self.volt.rig.page[:2], ("01:00", "Focus"))
+            self.assertEqual(self.volt.sign_text()[:2], ("01:00", "Focus"))
+            self.assertEqual(len(clicks.call_args.args[1]), 2)
+            self.run_for(2)
+            self.assertRegex(self.volt.rig.page[0], r"^00:5[789]$")
+            self.assertEqual(self.volt.rig.page[1], "Focus")
+            self.skipped += self.volt.focus[2] - self.volt.seconds()
+            self.volt.mind_the_timer()
+            self.assertEqual(self.volt.focus[0], "break")
+            self.assertTrue(self.volt.rig.show_sign)
+            self.assertEqual(self.volt.sign_text()[:2], ("01:00", "Break"))
+            self.skipped += 60
+            self.volt.mind_the_timer()
+            self.assertIsNone(self.volt.focus)
+            self.assertFalse(self.volt.rig.show_sign)
+            self.assertEqual(len(clicks.call_args.args[1]), 1)
+
+    def test_disabling_battery_sign_during_focus_replaces_battery_immediately(self):
+        self.volt.start_focus(1)
+        self.volt.rig.page = self.volt.rig.next_page = ("60%", "On battery", 60, "")
+        self.volt.panel.show_sign.setChecked(False)
+        self.assertTrue(self.volt.rig.show_sign)
+        self.assertEqual(self.volt.rig.page[:2], ("01:00", "Focus"))
+        self.volt.stop_focus()
+        self.assertFalse(self.volt.rig.show_sign)
+        self.volt.panel.show_sign.setChecked(True)
+        self.volt.start_focus(1)
+        self.volt.stop_focus()
+        self.assertTrue(self.volt.rig.show_sign)
+
+    def test_focus_countdown_peeks_out_when_minimized(self):
+        self.volt.panel.show_sign.setChecked(False)
+        self.volt.go("tucked")
+        self.volt.start_focus(1)
+        self.volt.pose(0.016)
+        self.assertTrue(self.volt.rig.show_sign)
+        self.assertEqual(self.volt.rig.target["away"], 0)
+
+    def test_only_completed_focus_is_recorded_once(self):
+        self.volt.start_focus(1)
+        self.volt.stop_focus()
+        self.assertEqual(self.volt.companion_store.summary(0, 10**12)[0], 0)
+        self.volt.start_focus(1)
+        self.skipped += 60
+        self.volt.mind_the_timer()
+        self.volt.mind_the_timer()
+        self.assertEqual(self.volt.companion_store.summary(0, 10**12)[0], 1)
+
+    def test_companion_storage_failure_preserves_existing_buddy(self):
+        with mock.patch.object(buddy, "Store", side_effect=OSError("disk unavailable")), \
+                mock.patch.object(buddy.QTimer, "singleShot"), \
+                mock.patch.object(buddy.QMessageBox, "warning") as warning:
+            volt = buddy.Buddy()
+            volt.timer.stop()
+            self.assertIsNone(volt.companion)
+            self.assertTrue(volt.told("focus")[0])
+            volt.open_companion()
+            warning.assert_called_once()
+            self.assertIn("disk unavailable", warning.call_args.args[2])
+            volt.close()
+
+    def test_companion_initialization_failure_closes_store(self):
+        store = mock.Mock()
+        with mock.patch.object(buddy, "Store", return_value=store), \
+                mock.patch.object(buddy, "CompanionPanel", side_effect=buddy.sqlite3.DatabaseError("bad schema")), \
+                mock.patch.object(buddy.QTimer, "singleShot"):
+            volt = buddy.Buddy()
+            volt.timer.stop()
+            self.assertIsNone(volt.companion)
+            self.assertIsNone(volt.companion_store)
+            self.assertIn("bad schema", volt.companion_error)
+            store.close.assert_called_once()
+            volt.close()
+
+    def test_companion_tools_are_accessible_from_panel_header(self):
+        button = next(button for button in self.volt.panel.findChildren(QPushButton)
+                      if button.text() == "Tools")
+        button.click()
+        self.assertTrue(self.volt.companion.isVisible())
+        self.volt.companion.close()
+
+    def test_companion_brand_uses_volt_face_instead_of_ai_star(self):
+        self.volt.open_companion()
+        brand_icons = self.volt.companion.findChildren(QLabel, "brandIcon")
+        brand_labels = self.volt.companion.findChildren(QLabel, "brand")
+        self.assertEqual(len(brand_icons), 1)
+        self.assertFalse(brand_icons[0].pixmap().isNull())
+        self.assertEqual([label.text() for label in brand_labels], ["VOLT"])
+
+    def test_care_play_tab_shows_active_game_state(self):
+        self.volt.open_companion()
+        window = self.volt.companion
+        window.set_actions_enabled(True)
+        window.set_game_state("bubbles")
+        self.assertEqual(window.game_status.text(), "Bubble pop in progress")
+        self.assertTrue(window.pop_button.isEnabled())
+        self.assertTrue(window.cancel_game_button.isEnabled())
+        self.assertTrue(window.play_buttons["bubbles"].isChecked())
+        window.set_game_state(None)
+        self.assertEqual(window.game_status.text(), "Ready to play")
+        self.assertFalse(window.cancel_game_button.isEnabled())
+
+    def test_dashboard_unifies_navigation_and_legacy_controls(self):
+        self.volt.toggle_panel()
+        window, controls = self.volt.companion, self.volt.panel
+        self.assertTrue(window.isVisible())
+        self.assertFalse(controls.isVisible())
+        self.assertTrue(controls.opened)
+        window.battery_button.click()
+        self.assertEqual(window.tabs.tabText(window.tabs.currentIndex()), "Battery")
+        self.assertTrue(controls.chart.isVisible())
+        window.navigation.setCurrentRow(1)
+        self.assertEqual(window.page_title.text(), "Productivity")
+        self.assertTrue(window.task_text.isVisible())
+        self.volt.toggle_panel()
+        self.assertFalse(window.isVisible())
+        self.assertFalse(controls.opened)
+
+    def test_battery_chart_fits_history_within_selected_range(self):
+        controls = self.volt.panel
+        controls.range = 100
+        with (mock.patch.object(panel.time, "time", return_value=1000),
+              mock.patch.object(battery, "charge_history",
+                                return_value=[[(850, 80), (920, 75)], [(960, 70), (990, 65)]]),
+              mock.patch.object(battery, "story", return_value="")):
+            controls.refresh_chart()
+        chart = controls.chart
+        self.assertEqual(chart.segments, [[(920, 75)], [(960, 70), (990, 65)]])
+        self.assertEqual((chart.start, chart.end), (920, 990))
+        self.assertAlmostEqual(chart.spot(920, 75).x(), chart.plot().left())
+        self.assertAlmostEqual(chart.spot(990, 65).x(), chart.plot().right())
+
+    def test_dashboard_updates_and_stops_computer_gauges_on_navigation(self):
+        self.volt.open_companion()
+        controls, window = self.volt.panel, self.volt.companion
+        window.navigation.setCurrentRow(controls.companion_pages[1])
+        self.assertTrue(controls.gauge_timer.isActive())
+        window.navigation.setCurrentRow(0)
+        self.assertFalse(controls.gauge_timer.isActive())
+        window.close()
+        self.assertFalse(controls.opened)
+
+    def test_dashboard_shows_current_volt_mood_memories_and_battery_health(self):
+        self.volt.mind.memory.update(joy=0.9, bond=0.4, worn=0.0, pets=7)
+        self.volt.open_companion()
+        window = self.volt.companion
+        self.assertIn("cheerful", window.mood_badge.text())
+        self.assertIn("Good friends", window.friendship.text())
+        self.assertIn("7 cuddles", window.memories.text())
+        self.assertEqual(window.battery_health.text(), "86.0%")
+        self.volt.mind.memory["joy"] = 0.1
+        window.refresh_system()
+        self.assertIn("grumpy", window.mood_badge.text())
+        self.assertEqual(window.portrait.appearance[2], "grumpy")
+        window.close()
+
+    def test_destroying_buddy_stops_companion_before_closing_storage(self):
+        companion = self.volt.companion
+        sip.delete(self.volt)
+        self.assertTrue(companion.closing.is_set())
+        self.assertIsNone(companion.store.db)
+        companion.sample()
+        companion.check_reminders()
+        companion.shutdown()
 
     def test_focus_ending_while_you_are_away_or_locked(self):
         self.volt.next_walk = 1e9
@@ -869,16 +1408,62 @@ class VoltTest(unittest.TestCase):
         self.assertEqual(self.volt.feet, spot)
 
     def test_every_outfit_draws_in_every_mood(self):
-        for outfit in (None, "santa", "hacker", "party", "witch"):
+        for outfit in (None, *(name for name, _label in outfits.WARDROBE
+                               if name not in ("auto", "none"))):
             self.volt.rig.wear(outfit)
-            self.volt.rig.listen(not self.volt.rig.headphones)
-            for mood in MOODS:
-                self.volt.rig.mood(mood)
-                self.volt.rig.hacking = mood == "focused"
-                painter = QPainter(self.canvas)
-                self.volt.rig.step(0.3)
-                self.volt.rig.paint(painter)
-                painter.end()
+            for scale in (0.7, 1, 1.3):
+                self.volt.rig.resize(scale)
+                for sign, headphones in ((False, False), (False, True), (True, False), (True, True)):
+                    self.volt.rig.configure({"show_sign": sign})
+                    self.volt.rig.listen(headphones)
+                    for mood in MOODS:
+                        self.volt.rig.mood(mood)
+                        self.volt.rig.hacking = mood == "focused"
+                        for spread, spin in ((0, 0), (0.8, 25)):
+                            self.volt.rig.value.update(spread=spread, spin=spin)
+                            painter = QPainter(self.canvas)
+                            self.volt.rig.paint(painter)
+                            painter.end()
+
+    def test_companion_outfits_draw_details_on_the_body_in_both_rendering_paths(self):
+        def render(outfit, moving):
+            rig = Rig()
+            rig.configure({"show_sign": False, "show_cable": False})
+            rig.wear(outfit)
+            rig.value["spread"] = 0.8 if moving else 0
+            image = QImage(180, 190, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(image)
+            painter.translate(90, 160)
+            rig.paint(painter)
+            painter.end()
+            return image
+
+        for moving in (False, True):
+            plain = render(None, moving)
+            for name in ("santa", "party", "witch", "explorer", "chef", "aviator", "stargazer",
+                         "raincoat", "scarf", "gardener", "artist", "dreamer"):
+                with self.subTest(outfit=name, moving=moving):
+                    image = render(name, moving)
+                    changed = sum(plain.pixel(x, y) != image.pixel(x, y)
+                                  for x in range(60, 120) for y in range(110, 150))
+                    self.assertGreater(changed, 50)
+
+    def test_charging_surge_does_not_draw_the_bolt_over_a_costume(self):
+        rig = Rig()
+        rig.configure({"show_sign": False, "show_cable": False})
+        rig.value["glow"] = 1
+        rig.surge = 1
+        image = QImage(180, 190, QImage.Format.Format_ARGB32_Premultiplied)
+        painter = QPainter(image)
+        try:
+            for outfit, expected in (("raincoat", False), ("scarf", True)):
+                rig.wear(outfit)
+                with self.subTest(outfit=outfit), mock.patch.object(rig, "brighten_bolt") as brighten:
+                    rig.paint_still(painter, rig.value, 0)
+                    self.assertEqual(brighten.called, expected)
+        finally:
+            painter.end()
 
     def pick(self, name):
         menu = self.volt.menu
@@ -899,6 +1484,47 @@ class VoltTest(unittest.TestCase):
         self.volt.menu.fold()
         self.assertEqual((self.volt.state, self.volt.menu), ("stand", None))
 
+    def test_keeping_the_screen_on_plays_its_animation_with_the_menu_open(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        self.run_for(1)
+        self.pick("Keep screen on")
+        self.assertTrue(self.volt.awake.on and battery.load_settings()["keep_awake"])
+        self.run_for(1)
+        self.assertEqual((self.volt.state, self.volt.act), ("wait", "screen_on"))
+        self.assertIsNotNone(self.volt.screen_progress())
+        self.volt.grab()  # draws the little screen
+        self.run_for(3)
+        self.assertIsNone(self.volt.screen_progress())
+        self.pick("Keep screen on")
+        self.assertFalse(self.volt.awake.on or battery.load_settings()["keep_awake"])
+        self.assertEqual(self.volt.act, "screen_off")
+        self.volt.grab()
+        self.volt.menu.fold()
+        self.run_for(3)
+        self.assertNotIn(self.volt.act, buddy.SCREEN_TIME)
+
+    def test_the_screen_stays_on_after_volt_restarts(self):
+        battery.save_settings({**self.volt.settings, "keep_awake": True})
+        again = buddy.Buddy()
+        again.timer.stop()
+        self.assertTrue(again.awake.on and again.panel.keep_awake.isChecked())
+        again.companion.shutdown()
+        again.companion.close()
+        again.close()
+
+    def test_says_so_when_the_desktop_will_not_keep_the_screen_on(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        with mock.patch.object(PretendAwake, "works", False), \
+                mock.patch.object(buddy.QMessageBox, "warning") as warning:
+            self.pick("Keep screen on")
+            QTest.qWait(20)
+        warning.assert_called_once()
+        self.assertFalse(self.volt.settings["keep_awake"])
+        self.assertFalse(self.volt.panel.keep_awake.isChecked())
+        self.assertNotEqual(self.volt.act, "screen_on")
+
     def test_menu_opens_beside_him_on_the_side_with_room(self):
         self.run_for(2)
         for x, right in ((200, True), (self.area.right() - 62, False)):
@@ -911,6 +1537,40 @@ class VoltTest(unittest.TestCase):
             self.assertTrue(card.left() > x + 50 if right else card.right() < x - 50)
             menu.fold()
 
+    def test_menu_focus_and_trick_items_expand_into_shortcuts(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        menu = self.volt.menu
+        trick = next(item for item in menu.items if item.name == "Do a trick")
+        focus = next(item for item in menu.items if item.name.startswith("Focus for"))
+        self.assertEqual([item.name for item in trick.children],
+                         ["Surprise me", "Flip", "Whirl", "Skywriting", "Juggling", "All tricks..."])
+        self.assertEqual([item.name for item in focus.children],
+                         ["15 minutes", "25 minutes", "45 minutes", "60 minutes"])
+        menu.choose([item.name for item in menu.items].index("Focus for 25 minutes"))
+        self.assertIsNotNone(menu.flyout)
+        menu.fold()
+
+    def test_right_click_menu_omits_companion_tools(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        names = [item.name for item in self.volt.menu.items]
+        self.assertNotIn("Companion tools", names)
+        self.assertIn("Care & play", names)
+        self.assertIn("Wardrobe", names)
+        self.volt.menu.fold()
+
+    def test_menu_timer_shortcut_starts_selected_duration(self):
+        self.run_for(2)
+        self.volt.show_menu()
+        menu = self.volt.menu
+        index = next(i for i, item in enumerate(menu.items) if item.name.startswith("Focus for"))
+        menu.choose(index)
+        menu.choose_flyout(2)
+        self.assertEqual(self.volt.focus[0], "work")
+        self.assertEqual(self.volt.focus[2] - self.volt.focus[1], 45 * 60)
+        self.assertIsNone(self.volt.menu)
+
     def test_hovers_mid_flight_then_lands_and_does_the_trick(self):
         self.window()
         while self.volt.state != "fly" and self.volt.clock < 10:
@@ -922,6 +1582,7 @@ class VoltTest(unittest.TestCase):
         self.run_for(3)
         self.assertEqual((self.volt.state, self.volt.feet), ("wait", spot))
         self.pick("Do a trick")
+        self.volt.menu.choose_flyout(0)
         self.assertEqual(self.volt.state, "fly")
         self.assertIn("trick", self.run_for(4))
 
@@ -943,6 +1604,11 @@ class VoltTest(unittest.TestCase):
         self.assertTrue(self.volt.rig.show_sign)
         self.assertTrue(self.volt.rig.show_percent)
         self.assertIn("60%", self.volt.sign_text())
+
+    def test_battery_visuals_are_off_by_default_and_can_be_enabled(self):
+        self.assertEqual(self.default_battery_visuals, (False,) * 6)
+        self.assertEqual((self.volt.settings["show_sign"], self.volt.settings["show_percent"],
+                          self.volt.settings["show_cable"]), (True,) * 3)
 
     def test_switches_leave_the_menu_open(self):
         self.run_for(2)
@@ -1093,7 +1759,7 @@ class VoltTest(unittest.TestCase):
         self.assertTrue({"So full!", "belly"} <= self.signs_during(6))
 
     def test_every_trick_ends_where_it_began(self):
-        self.window()
+        self.window(y=550)
         self.run_for(6)
         self.volt.next_walk = 1e9
         for trick in ("flip", "whirl", "toss", "loop"):
@@ -1104,6 +1770,195 @@ class VoltTest(unittest.TestCase):
             self.assertEqual(self.volt.feet, spot)
             self.assertLess(abs(self.volt.rig.value["spin"]), 5)
             self.assertEqual((self.volt.rig.whirl, self.volt.rig.toss), (0, 0))
+
+    def test_gentler_tricks_setting_is_saved(self):
+        self.assertFalse(self.volt.panel.reduced_motion.isChecked())
+        self.volt.panel.reduced_motion.setChecked(True)
+        self.assertTrue(battery.load_settings()["reduced_motion"])
+
+    def test_toss_shows_a_prop_without_enabling_the_battery_sign(self):
+        rig = Rig()
+        rig.configure({"show_sign": False})
+        rig.toss = 1 / 3
+        image = QImage(300, 300, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.translate(150, 250)
+        rig.paint_sign(painter, rig.value, 0)
+        painter.end()
+        self.assertGreater(image.pixelColor(150, 65).alpha(), 0)
+        self.assertFalse(rig.show_sign)
+
+    def test_gentler_tricks_reduce_travel_and_rotation(self):
+        self.volt.panel.reduced_motion.setChecked(True)
+        for trick in ("flip", "whirl", "toss", "loop"):
+            with self.subTest(trick=trick):
+                self.volt.go("stand")
+                self.volt.do_trick(trick)
+                self.volt.clock = self.volt.since + 0.18 + buddy.TRICK_BY_NAME[trick].duration / 2
+                self.volt.step_trick(0)
+                self.assertLessEqual(abs(self.volt.rig.value["spin"]), 18.1)
+                self.assertLessEqual(abs(self.volt.rig.whirl), 0.081)
+                self.assertLessEqual(abs(self.volt.rig.toss), 0.101)
+                self.assertLessEqual(abs(self.volt.feet.y() - self.volt.trick_from.y()), 51 * self.volt.scale)
+                self.volt.interrupt()
+
+    def test_locked_screen_cancels_trick_and_resets_rig(self):
+        self.volt.do_trick("whirl")
+        self.volt.clock = self.volt.since + 0.6
+        self.volt.step_trick(0)
+        self.assertNotEqual(self.volt.rig.whirl, 0)
+        self.volt.set_locked(True)
+        self.assertEqual(self.volt.state, "stand")
+        self.assertEqual((self.volt.rig.whirl, self.volt.rig.toss), (0, 0))
+        self.assertFalse(self.volt.told_trick("flip")[0])
+
+    def test_queued_loop_is_rechecked_after_landing(self):
+        self.volt.go("fly")
+        self.assertTrue(self.volt.told_trick("loop")[0])
+        request = self.volt.after_landing
+        self.assertIsNotNone(request)
+        self.volt.go("stand")
+        with (mock.patch.object(self.volt, "can_loop", return_value=False),
+              mock.patch.object(self.volt, "do_trick") as do_trick):
+            request()
+            do_trick.assert_not_called()
+        self.assertIn("more room", self.volt.companion.care_message.text())
+
+    def test_explicit_dashboard_trick_works_during_quiet_and_focus(self):
+        self.volt.settings["quiet"] = True
+        self.volt.focus = ("work", self.volt.clock, self.volt.clock + 60)
+        self.volt.dashboard_play("trick")
+        self.assertEqual(self.volt.state, "trick")
+
+    def test_named_dashboard_trick_reports_busy_game(self):
+        self.volt.game = {"kind": "bubbles"}
+        self.volt.dashboard_trick("flip")
+        self.assertIn("Finish the current game", self.volt.companion.trick_message.text())
+        self.assertFalse(self.volt.told_trick("flip")[0])
+        self.volt.game = None
+
+    def test_showcase_performs_the_selected_trick(self):
+        area = self.volt.area()
+        self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
+        self.volt.companion.trick_list.setCurrentRow(6)
+        self.volt.companion.update_trick_availability()
+        self.assertTrue(self.volt.companion.perform_trick_button.isEnabled())
+        self.volt.companion.perform_trick_button.click()
+        self.assertEqual((self.volt.state, self.volt.trick), ("trick", "wingdance"))
+
+    @unittest.skipUnless(app.platformName() == "xcb" and os.environ.get("VOLT_X11_POINTER_TESTS") == "1",
+                         "requires an isolated X11 display")
+    def test_showcase_keyboard_preview_then_live_performance(self):
+        area = self.volt.area()
+        self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
+        self.volt.open_trick_showcase()
+        QTest.qWait(100)
+        panel = self.volt.companion
+        panel.trick_list.setFocus()
+        QTest.keyClick(panel.trick_list, Qt.Key.Key_End)
+        self.assertEqual(panel.selected_trick().name, "swoop")
+        panel.preview_trick_button.setFocus()
+        QTest.keyClick(panel.preview_trick_button, Qt.Key.Key_Space)
+        self.assertTrue(panel.trick_preview.timer.isActive())
+        self.assertEqual(self.volt.state, "stand")
+        panel.perform_trick_button.setFocus()
+        QTest.keyClick(panel.perform_trick_button, Qt.Key.Key_Space)
+        self.assertFalse(panel.trick_preview.timer.isActive())
+        self.assertEqual((self.volt.state, self.volt.trick), ("trick", "swoop"))
+
+    def test_prototype_effects_follow_playback_and_clear_on_lock(self):
+        area = self.volt.area()
+        for name in ("skywriting", "juggle"):
+            with self.subTest(trick=name):
+                self.volt.set_locked(False)
+                self.volt.go("stand")
+                self.volt.perch = self.volt.floor()
+                self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
+                self.assertEqual(self.volt.trick_unavailable(name), "")
+                self.assertTrue(self.volt.told_trick(name)[0])
+                self.assertTrue(self.volt.trick_effects.isVisible())
+                self.volt.clock = self.volt.since + 0.18 + buddy.TRICK_BY_NAME[name].duration * 0.5
+                self.volt.step_trick(0)
+                self.assertAlmostEqual(self.volt.trick_effects.progress, 0.5)
+                if name == "skywriting":
+                    self.assertNotEqual(self.volt.feet, self.volt.trick_from)
+                self.volt.set_locked(True)
+                self.assertFalse(self.volt.trick_effects.isVisible())
+                self.assertIsNone(self.volt.trick_effects.name)
+
+    def test_all_tricks_clean_up_after_interruption_in_both_motion_modes(self):
+        area = self.volt.area()
+        for gentle in (False, True):
+            self.volt.settings["reduced_motion"] = gentle
+            for name in buddy.TRICKS:
+                with self.subTest(name=name, gentle=gentle):
+                    self.volt.set_locked(False)
+                    self.volt.go("stand")
+                    self.volt.perch = self.volt.floor()
+                    self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
+                    self.assertEqual(self.volt.trick_unavailable(name), "")
+                    self.volt.do_trick(name)
+                    self.assertEqual(self.volt.state, "trick")
+                    self.volt.clock = self.volt.since + 0.18 + buddy.TRICK_BY_NAME[name].duration / 2
+                    self.volt.step_trick(0.016)
+                    if name == "vanish":
+                        self.assertLess(self.volt.rig.trick_opacity, 1)
+                        self.assertGreater(self.volt.rig.trick_opacity, 0)
+                    self.volt.set_locked(True)
+                    self.assertEqual(self.volt.state, "stand")
+                    self.assertEqual(self.volt.rig.trick_opacity, 1)
+                    self.assertEqual((self.volt.rig.whirl, self.volt.rig.toss), (0, 0))
+                    self.assertIsNone(self.volt.rig.juggle)
+                    self.assertIsNone(self.volt.rig.wingdance)
+                    self.assertIsNone(self.volt.rig.stride)
+                    self.assertFalse(self.volt.trick_effects.isVisible())
+
+    def test_all_tricks_finish_at_the_starting_position(self):
+        area = self.volt.area()
+        for gentle in (False, True):
+            self.volt.settings["reduced_motion"] = gentle
+            for name in buddy.TRICKS:
+                with self.subTest(name=name, gentle=gentle):
+                    self.volt.go("stand")
+                    self.volt.perch = self.volt.floor()
+                    self.volt.feet = QPointF(area.center().x(), area.bottom() + 1)
+                    start = QPointF(self.volt.feet)
+                    self.volt.do_trick(name)
+                    self.assertEqual(self.volt.state, "trick")
+                    self.volt.clock = self.volt.since + 0.19 + buddy.TRICK_BY_NAME[name].duration
+                    self.volt.step_trick(0.016)
+                    self.assertEqual(self.volt.state, "stand")
+                    self.assertEqual(self.volt.feet, start)
+                    self.assertEqual(self.volt.rig.trick_opacity, 1)
+                    self.assertFalse(self.volt.trick_effects.isVisible())
+
+    def test_skywriting_refuses_when_there_is_not_enough_room(self):
+        area = self.volt.area()
+        self.volt.feet = QPointF(area.left() + self.volt.half, area.top() + self.volt.headroom)
+        success, reason = self.volt.told_trick("skywriting")
+        self.assertFalse(success)
+        self.assertIn("more room", reason)
+
+    def test_airborne_tricks_refuse_when_their_path_would_leave_the_screen(self):
+        area = self.volt.area()
+        self.volt.feet = QPointF(area.center().x(), area.top() + self.volt.headroom)
+        self.assertIn("more room", self.volt.told_trick("flip")[1])
+        self.volt.feet = QPointF(area.left() + self.volt.half, area.bottom() + 1)
+        self.assertIn("more room", self.volt.told_trick("loop")[1])
+
+    def test_moving_a_perch_cancels_the_active_trick(self):
+        self.window(y=550)
+        self.run_for(6)
+        self.volt.next_walk = 1e9
+        self.assertIsNotNone(self.volt.perch.window)
+        self.volt.do_trick("whirl")
+        self.assertEqual(self.volt.state, "trick")
+        self.volt.desktop.front = self.volt.desktop.front._replace(y=560)
+        self.volt.step_trick(0.016)
+        self.assertEqual(self.volt.state, "stand")
+        self.assertEqual(self.volt.feet.y(), 560)
+        self.assertEqual(self.volt.rig.whirl, 0)
 
     def test_feeding_him_a_bug(self):
         self.run_for(3)
@@ -1198,7 +2053,8 @@ class VoltTest(unittest.TestCase):
         self.run_for(2)
         p = self.volt.panel
         self.volt.toggle_panel()
-        self.assertEqual(p.picture.toImage().pixelColor(0, 0).alpha(), 0)  # round corners
+        self.assertTrue(self.volt.companion.isVisible())
+        p.turn_to(0)
         QTest.qWait(1300)
         self.assertEqual(p.values["percent"].text(), "60%")
         self.assertEqual(p.values["hours"].text(), "3h 00m")
@@ -1209,7 +2065,7 @@ class VoltTest(unittest.TestCase):
         self.assertIsNotNone(p.gauges["cpu"].value)
         p.pop_close()
         QTest.qWait(400)
-        self.assertFalse(p.gauge_timer.isActive() or p.isVisible())
+        self.assertFalse(p.gauge_timer.isActive() or self.volt.companion.isVisible())
 
     def test_charging_sparks_come_in_waves(self):
         self.battery.update(plugged=True, status="Charging")

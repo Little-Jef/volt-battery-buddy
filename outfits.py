@@ -10,6 +10,41 @@ RED, DARK_RED, SNOW = QColor("#e8384f"), QColor("#a81f38"), QColor("#f8f8f2")
 NO_PEN = Qt.PenStyle.NoPen
 SLEEVES = {"hacker": (SEAM, BLACK)}
 HOODED = ("hacker",)
+WARDROBE = [("auto", "Holiday auto"), ("none", "Just Volt"), ("santa", "Santa"),
+            ("hacker", "Hacker"), ("party", "Party"), ("witch", "Witch"),
+            ("explorer", "Explorer"), ("chef", "Little chef"), ("aviator", "Aviator"),
+            ("stargazer", "Stargazer"), ("raincoat", "Rainy day"), ("scarf", "Cozy scarf"),
+            ("gardener", "Garden pal"), ("artist", "Little artist"), ("dreamer", "Cloud dreamer")]
+MILESTONES = {"aviator": ("pets", 5, "Give Volt 5 cuddles"),
+              "stargazer": ("plays", 3, "Finish 3 play sessions"),
+              "raincoat": ("treats", 3, "Share 3 treats"),
+              "scarf": ("days", 2, "Visit Volt on 2 days")}
+STORIES = {
+    "auto": "A little seasonal surprise, picked by the calendar.",
+    "none": "Just Volt, exactly as he is.",
+    "santa": "A soft hat and a festive coat for delivering holiday cheer.",
+    "hacker": "Cozy code, glowing glasses, and one very small hoodie.",
+    "party": "A bright little hat and bunting for celebrating the everyday.",
+    "witch": "A pocket-sized potion, a dash of mischief, and a pinch of magic.",
+    "explorer": "A well-loved field hat and a satchel for tiny discoveries.",
+    "chef": "A flour-dusted toque and an apron made for sweet experiments.",
+    "aviator": "Cloud-blue goggles and a scarf for imaginary adventures.",
+    "stargazer": "A constellation cape for collecting wishes after dark.",
+    "raincoat": "A sunny little raincoat for puddle-filled adventures.",
+    "scarf": "A knitted scarf, made for slow mornings and warm company.",
+    "gardener": "A flower crown and an apron for growing little joys.",
+    "artist": "A paint-speckled smock and a beret full of ideas.",
+    "dreamer": "A moonlit nightcap for the softest of daydreams.",
+}
+GARMENT_COLORS = {"santa": ("#d94f5d", "#8d334d"),
+                  "witch": ("#744579", "#4b325b"),
+                  "chef": ("#fff4e8", "#dbb9a8"),
+                  "gardener": ("#a9d8a4", "#538a72"),
+                  "artist": ("#e6c6d9", "#a4749f"),
+                  "dreamer": ("#d5e0fa", "#8197c5"),
+                  "raincoat": ("#f5d166", "#b58140"),
+                  "stargazer": ("#5f4b91", "#a997d5")}
+COVERS_BOLT = frozenset(GARMENT_COLORS)
 
 
 def for_today(day):
@@ -37,6 +72,154 @@ def pen(color, width):
 def terminal_font(font):
     font.setFamily("DejaVu Sans Mono")
     font.setStyleHint(QFont.StyleHint.Monospace)
+
+
+def star(p, x, y, radius, color):
+    points = [QPointF(x + math.sin(i * math.pi / 5) * radius * (1 if i % 2 == 0 else 0.43),
+                      y - math.cos(i * math.pi / 5) * radius * (1 if i % 2 == 0 else 0.43))
+              for i in range(10)]
+    p.setPen(NO_PEN)
+    p.setBrush(QColor(color))
+    p.drawPolygon(QPolygonF(points))
+
+
+def flower(p, x, y, color, size=3):
+    p.setPen(NO_PEN)
+    p.setBrush(QColor(color))
+    for angle in range(0, 360, 72):
+        radians = math.radians(angle)
+        p.drawEllipse(QPointF(x + math.cos(radians) * size,
+                              y + math.sin(radians) * size), size * 0.64, size * 0.64)
+    p.setBrush(QColor("#ffe6a2"))
+    p.drawEllipse(QPointF(x, y), size * 0.55, size * 0.55)
+
+
+def draw_body_accessory(p, outfit, v):
+    """Costume details follow the body rather than Volt's moving head."""
+    if outfit not in GARMENT_COLORS and outfit not in ("party", "explorer", "aviator", "scarf"):
+        return
+    p.save()
+    x = v["turn"] * 3
+    p.translate(x, 0)
+    if outfit == "explorer":
+        p.setPen(pen("#674c40", 7))
+        p.drawLine(QPointF(-19, -51), QPointF(16, -12))
+        p.setPen(pen("#e0b87c", 3.2))
+        p.drawLine(QPointF(-19, -51), QPointF(16, -12))
+        p.setPen(pen("#694936", 1.3))
+        p.setBrush(QColor("#b7794f"))
+        p.drawRoundedRect(QRectF(6, -24, 19, 16), 4, 4)
+        p.setBrush(QColor("#d79d67"))
+        p.drawRoundedRect(QRectF(6, -24, 19, 7), 3, 3)
+        p.setPen(pen("#ffe19d", 1.8))
+        p.drawLine(QPointF(15, -20), QPointF(15, -16))
+    elif outfit in GARMENT_COLORS:
+        fill, edge = GARMENT_COLORS[outfit]
+        garment = QPainterPath(QPointF(-18, -50))
+        garment.quadTo(QPointF(0, -42), QPointF(18, -50))
+        garment.quadTo(QPointF(29, -33), QPointF(24, -10))
+        garment.quadTo(QPointF(0, 0), QPointF(-24, -10))
+        garment.quadTo(QPointF(-29, -33), QPointF(-18, -50))
+        garment.closeSubpath()
+        p.setPen(pen(edge, 1.5))
+        p.setBrush(QColor(fill))
+        p.drawPath(garment)
+        if outfit == "santa":
+            p.setPen(pen("#fff4e8", 4))
+            p.drawLine(QPointF(-19, -12), QPointF(19, -12))
+            p.setPen(pen("#733a4b", 5))
+            p.drawLine(QPointF(-21, -25), QPointF(21, -25))
+            p.setPen(pen("#ffe3a2", 1.8))
+            p.setBrush(QColor("#c98a50"))
+            p.drawRoundedRect(QRectF(-4, -28, 8, 7), 1, 1)
+            p.setPen(NO_PEN)
+            p.setBrush(QColor("#fff4e8"))
+            for y in (-40, -34):
+                p.drawEllipse(QPointF(0, y), 1.7, 1.7)
+        elif outfit == "witch":
+            p.setPen(pen("#c78fae", 2))
+            p.drawLine(QPointF(-17, -34), QPointF(17, -25))
+            p.setBrush(QColor("#ffcc8d"))
+            p.drawEllipse(QPointF(0, -30), 3.2, 3.2)
+            p.setPen(pen("#553958", 1.2))
+            p.setBrush(QColor("#b9e5cc"))
+            p.drawRoundedRect(QRectF(8, -20, 9, 10), 2, 2)
+            p.setBrush(QColor("#e7bd8a"))
+            p.drawRect(QRectF(10, -23, 5, 3))
+            star(p, 12.5, -15, 2, "#f7e9ae")
+        elif outfit == "chef":
+            p.setPen(pen("#d89788", 2))
+            p.drawLine(QPointF(-15, -43), QPointF(-19, -32))
+            p.drawLine(QPointF(15, -43), QPointF(19, -32))
+            p.setBrush(QColor("#f5d4cb"))
+            p.drawRoundedRect(QRectF(-10, -26, 20, 12), 3, 3)
+            flower(p, 0, -21, "#e98293", 2.4)
+        elif outfit == "gardener":
+            p.setPen(pen("#6ea88a", 1.4))
+            p.setBrush(QColor("#d5ecd0"))
+            p.drawRoundedRect(QRectF(-12, -27, 24, 14), 3, 3)
+            p.setPen(pen("#55956d", 1.8))
+            p.drawLine(QPointF(0, -16), QPointF(0, -24))
+            p.drawLine(QPointF(0, -20), QPointF(-4, -23))
+            p.drawLine(QPointF(0, -21), QPointF(4, -24))
+            flower(p, -15, -39, "#ffd2df", 2.1)
+        elif outfit == "artist":
+            p.setPen(pen("#b184a5", 1.3))
+            p.setBrush(QColor("#f5e1e9"))
+            p.drawRoundedRect(QRectF(-12, -25, 24, 13), 3, 3)
+            for dx, dy, color in ((-7, -21, "#f18e9d"), (0, -18, "#75bfc9"),
+                                  (7, -22, "#f3ca74"), (14, -33, "#a988dd")):
+                p.setPen(NO_PEN)
+                p.setBrush(QColor(color))
+                p.drawEllipse(QPointF(dx, dy), 2.3, 2.3)
+        elif outfit == "dreamer":
+            p.setPen(pen("#9cadd2", 1.3))
+            p.drawLine(QPointF(0, -43), QPointF(0, -12))
+            for y in (-37, -28, -19):
+                p.setBrush(QColor("#fff5d5"))
+                p.drawEllipse(QPointF(3, y), 1.5, 1.5)
+            star(p, -13, -27, 3.5, "#fff0b0")
+            star(p, 14, -35, 2.8, "#fff0b0")
+        elif outfit == "raincoat":
+            p.setPen(pen("#d6a64c", 1.3))
+            p.drawLine(QPointF(0, -44), QPointF(0, -9))
+            p.setBrush(QColor("#fff1b1"))
+            for y in (-36, -27, -18):
+                p.drawEllipse(QPointF(3, y), 1.4, 1.4)
+            p.drawRoundedRect(QRectF(-19, -23, 12, 8), 2, 2)
+            p.drawRoundedRect(QRectF(7, -23, 12, 8), 2, 2)
+        else:
+            p.setPen(pen("#bea9e9", 1))
+            p.drawLine(QPointF(-10, -30), QPointF(2, -22))
+            p.drawLine(QPointF(2, -22), QPointF(12, -32))
+            for sx, sy, size in ((-10, -30, 2.6), (2, -22, 3.3), (12, -32, 2.5),
+                                 (-14, -14, 2), (13, -13, 2)):
+                star(p, sx, sy, size, "#ffe8a6")
+    elif outfit == "party":
+        p.setPen(pen("#dfb3df", 1.8))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(-24, -52, 48, 23), 190 * 16, 160 * 16)
+        for dx, dy, color in ((-15, -39, "#ffabc8"), (-5, -34, "#ffe49a"),
+                              (5, -34, "#99e1ec"), (15, -39, "#ffabc8")):
+            p.setPen(NO_PEN)
+            p.setBrush(QColor(color))
+            p.drawPolygon(QPolygonF([QPointF(dx - 4, dy), QPointF(dx + 4, dy),
+                                      QPointF(dx, dy + 8)]))
+    elif outfit in ("scarf", "aviator"):
+        edge, color, stripe = (("#9b4c6f", "#e883a9", "#ffcbda") if outfit == "scarf" else
+                               ("#a15e3f", "#e9a365", "#ffe0a6"))
+        p.setPen(pen(edge, 1.5))
+        p.setBrush(QColor(color))
+        p.drawRoundedRect(QRectF(8, -39, 12, 30), 4, 4)
+        p.drawRoundedRect(QRectF(-24, -51, 48, 14), 7, 7)
+        p.setPen(pen(stripe, 1.7))
+        for y in (-33, -27, -21, -15):
+            p.drawLine(QPointF(10, y), QPointF(18, y))
+        p.drawLine(QPointF(-18, -44), QPointF(18, -44))
+        p.setPen(pen(edge, 1.2))
+        for x in (10, 14, 18):
+            p.drawLine(QPointF(x, -10), QPointF(x, -6))
+    p.restore()
 
 
 # --- clothes ----------------------------------------------------------------
@@ -121,6 +304,110 @@ def draw_headwear(p, outfit, v, clock, hacking):
             p.scale(0.86, 0.86)
         {"santa": draw_santa_hat, "party": draw_party_hat, "witch": draw_witch_hat}[outfit](p, v)
         p.restore()
+    elif outfit in ("explorer", "chef", "aviator", "stargazer", "raincoat",
+                    "gardener", "artist", "dreamer"):
+        p.save()
+        p.translate(v["turn"] * 4, -25)
+        draw_companion_accessory(p, outfit)
+        p.restore()
+
+
+def draw_companion_accessory(p, outfit):
+    p.setPen(pen("#514361", 1.4))
+    if outfit == "explorer":
+        p.setBrush(QColor("#cba769"))
+        p.drawRoundedRect(QRectF(-19, -18, 38, 20), 8, 8)
+        p.drawEllipse(QRectF(-27, -4, 54, 9))
+        p.setPen(pen("#80563e", 4))
+        p.drawLine(QPointF(-17, -6), QPointF(17, -6))
+        p.setPen(pen("#ffe3a2", 1.3))
+        p.setBrush(QColor("#f3ca78"))
+        p.drawEllipse(QPointF(12, -7), 3.5, 3.5)
+        p.setPen(pen("#846147", 1))
+        p.drawLine(QPointF(12, -9), QPointF(12, -5))
+    elif outfit == "chef":
+        p.setBrush(QColor("#fffaf1"))
+        for x, y, size in ((-13, -16, 8), (-5, -20, 9), (5, -20, 9), (13, -16, 8)):
+            p.drawEllipse(QPointF(x, y), size, size)
+        p.drawRoundedRect(QRectF(-19, -13, 38, 15), 4, 4)
+        p.setPen(pen("#e5c7bb", 1))
+        for x in (-10, 0, 10):
+            p.drawLine(QPointF(x, -10), QPointF(x, -3))
+        p.setPen(pen("#e28c8d", 2))
+        p.drawLine(QPointF(-15, 0), QPointF(15, 0))
+    elif outfit == "aviator":
+        p.setBrush(QColor("#9e6d50"))
+        p.drawRoundedRect(QRectF(-24, -13, 48, 17), 7, 7)
+        p.setPen(pen("#ead1a0", 2))
+        p.drawLine(QPointF(-22, -6), QPointF(22, -6))
+        p.setPen(pen("#6b4c45", 2.5))
+        p.setBrush(QColor("#8fdbe9"))
+        for x in (-12, 12):
+            p.drawEllipse(QPointF(x, -7), 8, 7)
+            p.setPen(pen("#e8ffff", 1.6))
+            p.drawLine(QPointF(x - 4, -9), QPointF(x - 1, -12))
+            p.setPen(pen("#6b4c45", 2.5))
+        p.drawLine(QPointF(-4, -7), QPointF(4, -7))
+    elif outfit == "stargazer":
+        p.setBrush(QColor("#594385"))
+        path = QPainterPath(QPointF(-22, 1))
+        path.quadTo(QPointF(-12, -12), QPointF(-7, -31))
+        path.quadTo(QPointF(2, -39), QPointF(13, -32))
+        path.quadTo(QPointF(4, -31), QPointF(4, -26))
+        path.quadTo(QPointF(12, -12), QPointF(21, 1))
+        path.closeSubpath()
+        p.drawPath(path)
+        p.setPen(pen("#c6a9ec", 3))
+        p.drawLine(QPointF(-19, 0), QPointF(19, 0))
+        star(p, -2, -19, 5, "#ffe8a6")
+        star(p, 9, -8, 2.8, "#ffe8a6")
+    elif outfit == "raincoat":
+        p.setBrush(QColor("#f5d365"))
+        p.drawRoundedRect(QRectF(-22, -20, 44, 22), 10, 10)
+        p.setBrush(QColor("#ffe9a4"))
+        p.drawEllipse(QRectF(-27, -4, 54, 9))
+        p.setPen(pen("#b8e4ed", 2))
+        p.drawLine(QPointF(-10, -13), QPointF(-12, -9))
+        p.drawLine(QPointF(10, -15), QPointF(8, -11))
+    elif outfit == "gardener":
+        p.setPen(pen("#5a9671", 3))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(-26, -13, 52, 23), 0, 180 * 16)
+        for x, y, color in ((-20, -3, "#ffbdcf"), (-10, -9, "#fff1bd"),
+                            (0, -11, "#f8acc9"), (10, -9, "#fff1bd"),
+                            (20, -3, "#ffbdcf")):
+            flower(p, x, y, color, 3)
+    elif outfit == "artist":
+        p.setBrush(QColor("#b75c83"))
+        beret = QPainterPath(QPointF(-24, -1))
+        beret.cubicTo(QPointF(-29, -11), QPointF(-16, -23), QPointF(1, -21))
+        beret.cubicTo(QPointF(19, -22), QPointF(28, -13), QPointF(20, -2))
+        beret.quadTo(QPointF(0, 4), QPointF(-24, -1))
+        p.drawPath(beret)
+        p.setPen(pen("#e69cbc", 2))
+        p.drawArc(QRectF(-14, -18, 23, 10), 25 * 16, 110 * 16)
+        p.setPen(pen("#71445f", 2))
+        p.drawLine(QPointF(1, -21), QPointF(3, -25))
+        p.setPen(pen("#e9c483", 3))
+        p.drawLine(QPointF(12, -19), QPointF(22, -29))
+        p.setPen(pen("#e989a4", 2))
+        p.drawPoint(QPointF(22, -29))
+    elif outfit == "dreamer":
+        p.setBrush(QColor("#6679b1"))
+        cap = QPainterPath(QPointF(-21, 1))
+        cap.quadTo(QPointF(-20, -23), QPointF(-8, -29))
+        cap.cubicTo(QPointF(0, -38), QPointF(20, -32), QPointF(25, -17))
+        cap.quadTo(QPointF(13, -22), QPointF(8, -21))
+        cap.quadTo(QPointF(14, -9), QPointF(21, 1))
+        cap.closeSubpath()
+        p.drawPath(cap)
+        p.setPen(pen("#c8d5fa", 4))
+        p.drawLine(QPointF(-19, 0), QPointF(19, 0))
+        p.setPen(NO_PEN)
+        p.setBrush(QColor("#fff0bf"))
+        p.drawEllipse(QPointF(25, -17), 4, 4)
+        star(p, -5, -16, 4, "#fff0bf")
+        star(p, 7, -25, 2.6, "#fff0bf")
 
 
 def draw_santa_hat(p, v):

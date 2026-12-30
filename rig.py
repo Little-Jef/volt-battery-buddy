@@ -129,6 +129,9 @@ class Rig:
         self.shake = 0.0
         self.whirl = 0.0         # pirouette, in turns
         self.toss = 0.0          # sign thrown up and caught, 0 to 1
+        self.juggle = None
+        self.wingdance = None
+        self.trick_opacity = 1.0
         self.page = self.next_page = ("", "", 0, "")  # big text, small text, battery percent, icon
         self.flip = 1.0
         self.moving = False
@@ -139,18 +142,18 @@ class Rig:
         self.headphones = False
         self.hacking = False
         self.scale = 1.0      # how big he's drawn, so saved pictures are sharp enough
-        self.show_cable = True
-        self.show_sign = True
-        self.show_percent = True
+        self.show_cable = False
+        self.show_sign = False
+        self.show_percent = False
 
     def configure(self, settings):
         """Update appearance switches from the saved settings."""
         changed = ((self.show_cable, self.show_sign, self.show_percent)
-                   != (settings.get("show_cable", True), settings.get("show_sign", True),
-                       settings.get("show_percent", True)))
-        self.show_cable = settings.get("show_cable", True)
-        self.show_sign = settings.get("show_sign", True)
-        self.show_percent = settings.get("show_percent", True)
+                   != (settings.get("show_cable", False), settings.get("show_sign", False),
+                       settings.get("show_percent", False)))
+        self.show_cable = settings.get("show_cable", False)
+        self.show_sign = settings.get("show_sign", False)
+        self.show_percent = settings.get("show_percent", False)
         if changed:
             self.pictures.clear()
             self.sign_of = None
@@ -283,13 +286,17 @@ class Rig:
     def body_moving(self):
         """Whether Volt himself is moving, so a saved picture of him won't do."""
         v = self.value
-        return bool(self.whirl or self.toss or self.blink > 0 or self.flip < 1 or self.shake > 0
+        return bool(self.whirl or self.toss or self.juggle is not None or self.wingdance is not None
+                    or self.trick_opacity < 1
+                    or self.blink > 0 or self.flip < 1 or self.shake > 0
                     or self.stride is not None or v["power"] > 0.1 or v["pat"] > 0.02
                     or v["fan"] > 0.02 or self.dizzy or self.moving)
 
     # --- drawing --------------------------------------------------------
     def paint(self, p):
         """Draw with the painter's origin at the point between Volt's feet."""
+        p.save()
+        p.setOpacity(p.opacity() * self.trick_opacity)
         v = self.value
         breath = math.sin(self.clock * (1.3 if self.asleep else 2.2))
         self.paint_aura(p, v)
@@ -299,6 +306,7 @@ class Rig:
         else:
             self.paint_still(p, v, breath)
         self.paint_particles(p, behind=False)
+        p.restore()
 
     def compact(self):
         """Whether he fits in the middle of the canvas, with wings folded and nothing flying off."""
@@ -334,7 +342,7 @@ class Rig:
         if self.surge > 0 or glasses:
             p.save()
             self.stand(p, v, 0)
-            if self.surge > 0 and self.outfit not in outfits.HOODED:
+            if self.surge > 0 and self.outfit not in outfits.HOODED and self.outfit not in outfits.COVERS_BOLT:
                 self.brighten_bolt(p, v)
             if glasses:
                 self.to_head(p, v, 0)
@@ -386,6 +394,9 @@ class Rig:
         sway = math.radians(v["swing"])
         hands = [QPointF(s * 46 + math.sin(sway) * 8, -121 + s * math.sin(sway) * 40 - breath * 0.8)
                  for s in (-1, 1)]
+        if self.juggle is not None and not self.show_sign:
+            hands = [QPointF(s * 50, -91 + 7 * math.sin(self.juggle + s * math.pi / 2))
+                     for s in (-1, 1)]
         if v["pat"] > 0.02:  # lets go with one hand to pat his belly
             tap = abs(math.sin(self.clock * 7)) * 5
             hands[1] += (QPointF(13 + tap, -26) - hands[1]) * clamp(v["pat"], 0, 1)
@@ -422,7 +433,8 @@ class Rig:
             self.paint_feet(p, v)
             self.paint_body(p, v, part)
         hands = self.hands(v, breath)
-        for side, hand in zip((-1, 1), hands if self.show_sign and part != "sign" else ()):
+        show_hands = self.show_sign or self.juggle is not None or bool(self.toss)
+        for side, hand in zip((-1, 1), hands if show_hands and part != "sign" else ()):
             arm = QPainterPath(QPointF(side * 21, -42))
             bend = QPointF(side * 50, -66 + (24 * v["pat"] if side > 0 else 0))
             arm.quadTo(bend, hand)
@@ -435,8 +447,9 @@ class Rig:
         if part != "sign":
             self.paint_head(p, v, breath, without)
         if part != "body":
-            if self.show_sign:
+            if self.show_sign or self.toss:
                 self.paint_sign(p, v, breath, part)
+            if show_hands:
                 self.paint_hands(p, hands)
         p.restore()
 
@@ -500,6 +513,9 @@ class Rig:
 
     def paint_wing(self, p, v, side):
         spread = clamp(v["spread"], -0.1, 1.15)
+        if self.wingdance is not None:
+            phase, strength = self.wingdance
+            spread = clamp(spread + side * 0.35 * strength * math.sin(phase), -0.1, 1.15)
         fan = clamp(v["fan"], 0, 1) if side > 0 else 0
         spread += (0.9 - spread) * fan
         beat = math.sin(math.tau * self.flap) * v["power"]
@@ -604,6 +620,7 @@ class Rig:
             p.drawPolygon(bolt)
             if part == "all" and self.surge > 0:
                 self.brighten_bolt(p, v)
+        outfits.draw_body_accessory(p, self.outfit, v)
 
     @staticmethod
     def bolt(v):
@@ -756,16 +773,28 @@ class Rig:
         p.rotate(v["swing"])
         p.translate(0, -28)
         if self.toss:
-            p.translate(0, -24 * math.sin(math.pi * self.toss))
+            p.translate(0, -(24 if self.show_sign else 42) * math.sin(math.pi * self.toss))
             p.scale(1, max(abs(math.cos(math.tau * 1.5 * self.toss)), 0.05))  # like a coin
         p.rotate(180 * v["hang"])
         p.scale(1, max(abs(math.cos(math.pi * self.flip)), 0.04))
 
     def paint_sign(self, p, v, breath, part="all"):
-        if not self.show_sign or v["away"] > 0.97:
+        if v["away"] > 0.97:
             return
         p.save()
         self.to_sign(p, v, breath)
+        if not self.show_sign:
+            if self.toss:
+                star = QPolygonF()
+                for index in range(10):
+                    angle = -math.pi / 2 + index * math.pi / 5
+                    radius = 12 if index % 2 == 0 else 5
+                    star.append(QPointF(radius * math.cos(angle), radius * math.sin(angle)))
+                p.setPen(QPen(QColor("#fff6d1"), 1.5))
+                p.setBrush(QColor("#ffcf76"))
+                p.drawPolygon(star)
+            p.restore()
+            return
         if self.sign_of != self.page:
             self.sign_of = self.page
             self.sign = QPixmap(256, 120)  # double size, so it stays sharp when tilted

@@ -2,12 +2,12 @@
 import math
 from collections import namedtuple
 
-from PyQt6.QtCore import (QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal)
+from PyQt6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
 
 # on is None for something he does, or True/False for a switch, which leaves the menu open
-Item = namedtuple("Item", "name icon run on enabled", defaults=(None, True))
+Item = namedtuple("Item", "name icon run on enabled children", defaults=(None, True, None))
 
 CARD, EDGE, RAISED = QColor("#282a36"), QColor("#6272a4"), QColor("#3f4258")
 INK, DIM, PURPLE = QColor("#f8f8f2"), QColor("#b6bfdb"), QColor("#bd93f9")
@@ -85,11 +85,84 @@ def draw_icon(p, name, color):
         line((-3, -7), (-8, -4), (-6, 0), (-4, -1), (-4, 7), (4, 7), (4, -1), (6, 0), (8, -4), (3, -7))
         path.moveTo(-3, -7)
         path.quadTo(QPointF(0, -3), QPointF(3, -7))
+    elif name == "screen":  # a monitor
+        path.addRoundedRect(QRectF(-8, -7, 16, 11), 2, 2)
+        line((0, 4), (0, 7))
+        line((-4, 7), (4, 7))
     elif name == "quit":
         line((0, -8), (0, -1))
         path.arcMoveTo(QRectF(-7, -6, 14, 14), 50)
         path.arcTo(QRectF(-7, -6, 14, 14), 50, -280)
     p.drawPath(path)
+
+
+class Flyout(QWidget):
+    def __init__(self, title, items, parent_menu):
+        super().__init__(parent_menu)
+        self.title = title
+        self.items = items
+        self.parent_menu = parent_menu
+        self.pointed = None
+        self.width_value = 176
+        self.setFixedSize(self.width_value, HEADER + ROW * len(items) + PAD)
+        self.setMouseTracking(True)
+
+    def point_at(self, row):
+        self.pointed = row
+        self.setCursor(Qt.CursorShape.ArrowCursor if row is None
+                       else Qt.CursorShape.PointingHandCursor)
+        self.update()
+
+    def row_at(self, spot):
+        x = spot.x()
+        y = spot.y() - HEADER
+        if 0 <= x <= self.width_value and 0 <= y < ROW * len(self.items):
+            row = int(y // ROW)
+            return row if self.items[row].enabled else None
+        return None
+
+    def mouseMoveEvent(self, event):
+        self.point_at(self.row_at(event.position()))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        row = self.row_at(event.position())
+        self.parent_menu.choose_flyout(row)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        body = QRectF(0, 0, self.width_value,
+                      HEADER + ROW * len(self.items) + PAD)
+        p.setPen(QPen(EDGE, 1.2))
+        p.setBrush(CARD)
+        p.drawRoundedRect(body, 14, 14)
+        font = p.font()
+        font.setPixelSize(12)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(PURPLE)
+        p.drawText(QRectF(14, 8, self.width_value - 28, 28), CENTER, self.title.upper())
+        p.setPen(QPen(RAISED, 1))
+        p.drawLine(QPointF(14, HEADER), QPointF(self.width_value - 14, HEADER))
+        font.setBold(False)
+        font.setPixelSize(13)
+        p.setFont(font)
+        for index, item in enumerate(self.items):
+            top = HEADER + index * ROW
+            if index == self.pointed:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(RAISED)
+                p.drawRoundedRect(QRectF(7, top + 1, self.width_value - 14, ROW - 2), 8, 8)
+                p.setBrush(PURPLE)
+                p.drawRoundedRect(QRectF(7, top + 9, 3, ROW - 18), 1.5, 1.5)
+            p.setPen(INK if item.enabled else DIM)
+            p.drawText(QRectF(18, top, self.width_value - 36, ROW), CENTER, item.name)
 
 
 class Menu(QWidget):
@@ -116,7 +189,8 @@ class Menu(QWidget):
                 self.tops.append(y)
                 y += ROW
         self.tall = y + PAD
-        self.setFixedSize(WIDTH + 2 * EDGE_ROOM, math.ceil(self.tall) + 2 * EDGE_ROOM)
+        self.menu_height = math.ceil(self.tall) + 2 * EDGE_ROOM
+        self.setFixedSize(WIDTH + 2 * EDGE_ROOM, self.menu_height)
         self.on = [item.on for item in self.items]
         self.knobs = [float(bool(item.on)) for item in self.items]
         self.pointed = None        # which row the mouse is on
@@ -124,6 +198,11 @@ class Menu(QWidget):
         self.leaving = False
         self.right_side, self.tail = True, self.tall / 2
         self.card = None
+        self.flyout = None
+        self.flyout_row = None
+        self.flyout_keyboard = False
+        self.card_offset = 0
+        self.open_area = None
         self.unfold = self.motion(300, self.update)
         self.glide = self.motion(130, self.slide)
         self.flick = self.motion(150, self.slide_knobs)
@@ -139,6 +218,7 @@ class Menu(QWidget):
     # --- opening and closing --------------------------------------------
     def open_beside(self, spot, reach, area):
         """Unfold next to a spot, on whichever side has room."""
+        self.open_area = area
         self.right_side = spot.x() + reach + self.width() - EDGE_ROOM <= area.right()
         x = spot.x() + (reach if self.right_side else -reach - WIDTH)
         x = min(max(x, area.left() + 4), area.right() - WIDTH - 4)
@@ -152,6 +232,7 @@ class Menu(QWidget):
         if self.leaving:
             return
         self.leaving = True
+        self.close_flyout()
         self.unfold.stop()
         self.unfold.setDuration(130)
         self.unfold.finished.connect(self.close)
@@ -159,13 +240,16 @@ class Menu(QWidget):
         self.closed.emit()
 
     def hideEvent(self, _event):
+        self.close_flyout()
+        self.unfold.stop()
         if not self.leaving:  # something else closed it
             self.leaving = True
             self.closed.emit()
+        self.deleteLater()
 
     # --- choosing -------------------------------------------------------
     def row_at(self, spot):
-        x, y = spot.x() - EDGE_ROOM, spot.y() - EDGE_ROOM
+        x, y = spot.x() - EDGE_ROOM - self.card_offset, spot.y() - EDGE_ROOM
         if 0 <= x <= WIDTH:
             for i, top in enumerate(self.tops):
                 if top <= y < top + ROW and self.items[i].enabled:
@@ -174,6 +258,8 @@ class Menu(QWidget):
 
     def point_at(self, row):
         if row == self.pointed:
+            if row is not None and self.items[row].children and self.flyout is None:
+                self.open_flyout(row)
             return
         self.from_glow, self.from_lit = self.glow, self.lit
         if row is not None and self.pointed is None:
@@ -183,6 +269,58 @@ class Menu(QWidget):
                        else Qt.CursorShape.PointingHandCursor)
         self.glide.stop()
         self.glide.start()
+        if row is not None and self.items[row].children:
+            self.open_flyout(row)
+        elif self.flyout is not None:
+            self.close_flyout()
+
+    def close_flyout(self):
+        if self.flyout is not None:
+            self.flyout.hide()
+            self.flyout.deleteLater()
+            self.flyout = None
+            self.flyout_row = None
+            self.flyout_keyboard = False
+            x = self.x() + self.card_offset
+            self.card_offset = 0
+            self.setFixedSize(WIDTH + 2 * EDGE_ROOM, self.menu_height)
+            self.move(x, self.y())
+            self.update()
+
+    def open_flyout(self, row):
+        if self.flyout_row == row and self.flyout is not None:
+            return
+        self.close_flyout()
+        item = self.items[row]
+        flyout = Flyout(item.name, item.children, self)
+        self.flyout = flyout
+        self.flyout_row = row
+        card_left = self.x() + EDGE_ROOM
+        right_room = self.open_area.right() - (card_left + WIDTH) if self.open_area else flyout.width()
+        left_room = card_left - self.open_area.left() if self.open_area else 0
+        on_right = right_room >= flyout.width() or right_room >= left_room
+        self.card_offset = 0 if on_right else flyout.width()
+        x = self.x() - self.card_offset
+        new_width = WIDTH + 2 * EDGE_ROOM + flyout.width()
+        new_height = max(self.menu_height, flyout.height() + 2 * EDGE_ROOM)
+        y = self.y()
+        if self.open_area is not None:
+            x = min(max(x, self.open_area.left()), self.open_area.right() - new_width + 1)
+            y = min(max(y, self.open_area.top()), self.open_area.bottom() - new_height + 1)
+        self.setFixedSize(new_width, new_height)
+        self.move(round(x), round(y))
+        y = min(max(EDGE_ROOM + self.tops[row] - HEADER, EDGE_ROOM),
+                self.height() - EDGE_ROOM - flyout.height())
+        flyout.move(EDGE_ROOM + (WIDTH if on_right else 0), round(y))
+        flyout.show()
+        self.update()
+
+    def choose_flyout(self, row):
+        if self.flyout is None or row is None or not self.flyout.items[row].enabled:
+            return
+        item = self.flyout.items[row]
+        self.fold()
+        item.run()
 
     def slide(self):
         t = ease(QEasingCurve.Type.OutCubic, self.glide.currentValue())
@@ -200,6 +338,9 @@ class Menu(QWidget):
         if self.leaving or row is None:
             return
         item = self.items[row]
+        if item.children:
+            self.open_flyout(row)
+            return
         if item.on is None:
             self.fold()
             item.run()
@@ -217,7 +358,7 @@ class Menu(QWidget):
         self.point_at(None)
 
     def mousePressEvent(self, event):
-        card = QRectF(EDGE_ROOM, EDGE_ROOM, WIDTH, self.tall)
+        card = QRectF(EDGE_ROOM + self.card_offset, EDGE_ROOM, WIDTH, self.tall)
         if not card.contains(event.position()):
             self.fold()
 
@@ -231,9 +372,35 @@ class Menu(QWidget):
     def keyPressEvent(self, event):
         key = event.key()
         if key == Qt.Key.Key_Escape:
-            self.fold()
+            if self.flyout_keyboard:
+                self.close_flyout()
+            else:
+                self.fold()
+        elif self.flyout_keyboard and self.flyout is not None:
+            if key == Qt.Key.Key_Left:
+                self.close_flyout()
+            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                self.choose_flyout(self.flyout.pointed)
+            elif key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                rows = [i for i, item in enumerate(self.flyout.items) if item.enabled]
+                if rows:
+                    step = 1 if key == Qt.Key.Key_Down else -1
+                    at = (rows.index(self.flyout.pointed) + step
+                          if self.flyout.pointed in rows else min(step, 0))
+                    self.flyout.point_at(rows[at % len(rows)])
+        elif key == Qt.Key.Key_Right and self.pointed is not None and self.items[self.pointed].children:
+            self.open_flyout(self.pointed)
+            self.flyout_keyboard = True
+            self.flyout.point_at(next((i for i, item in enumerate(self.flyout.items)
+                                       if item.enabled), None))
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self.choose(self.pointed)
+            if self.pointed is not None and self.items[self.pointed].children:
+                self.open_flyout(self.pointed)
+                self.flyout_keyboard = True
+                self.flyout.point_at(next((i for i, item in enumerate(self.flyout.items)
+                                           if item.enabled), None))
+            else:
+                self.choose(self.pointed)
         elif key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
             rows = [i for i, item in enumerate(self.items) if item.enabled]
             step = 1 if key == Qt.Key.Key_Down else -1
@@ -254,7 +421,7 @@ class Menu(QWidget):
     def draw_card(self):
         """The parts that never change, saved as one picture."""
         ratio = self.devicePixelRatioF()
-        self.card = QPixmap(self.size() * ratio)
+        self.card = QPixmap(QSize(WIDTH + 2 * EDGE_ROOM, self.menu_height) * ratio)
         self.card.setDevicePixelRatio(ratio)
         self.card.fill(Qt.GlobalColor.transparent)
         p = QPainter(self.card)
@@ -301,12 +468,13 @@ class Menu(QWidget):
         else:
             size = 0.55 + 0.45 * ease(QEasingCurve.Type.OutBack, t)
             p.setOpacity(ease(QEasingCurve.Type.OutCubic, t * 1.8))
-        tip = QPointF(EDGE_ROOM + (0 if self.right_side else WIDTH), EDGE_ROOM + self.tail)
+        tip = QPointF(self.card_offset + EDGE_ROOM + (0 if self.right_side else WIDTH),
+                      EDGE_ROOM + self.tail)
         p.translate(tip)  # it grows out of the pointer, towards Volt
         p.scale(min(size, 1.04), min(size, 1.04))
         p.translate(-tip)
-        p.drawPixmap(0, 0, self.card)
-        p.translate(EDGE_ROOM, EDGE_ROOM)
+        p.drawPixmap(self.card_offset, 0, self.card)
+        p.translate(self.card_offset + EDGE_ROOM, EDGE_ROOM)
         seen = p.opacity()
         if self.lit > 0.01:
             p.setOpacity(seen * self.lit)
@@ -330,6 +498,12 @@ class Menu(QWidget):
             p.restore()
             p.setPen(INK)
             p.drawText(QRectF(48, -ROW / 2, WIDTH - 60, ROW), CENTER, item.name)
+            if item.children:
+                p.setPen(QPen(PURPLE if i == self.pointed else DIM, 1.6,
+                              Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                              Qt.PenJoinStyle.RoundJoin))
+                p.drawPolyline(QPointF(WIDTH - 24, -4), QPointF(WIDTH - 18, 0),
+                               QPointF(WIDTH - 24, 4))
             if item.on is not None:
                 self.draw_switch(p, self.knobs[i])
             p.restore()
