@@ -2,91 +2,107 @@
 
 Thanks for wanting to help! You don't need to write code to make a difference.
 
+- **[Tell us how he does on your laptop](#tell-us-how-he-does-on-your-laptop).** The most useful thing you can do.
+- **[Report a bug or suggest something](https://github.com/Little-Jef/volt-battery-buddy/issues/new/choose).** Pick the form that fits.
+- **[Change the code](#change-the-code).** Start with [a new outfit](#a-new-outfit) or [a new trick](#a-new-trick).
+
 ## Tell us how he does on your laptop
 
-This is the most useful thing you can do. Volt was made on one laptop, so every other model and desktop is a guess until someone tries it. [Fill in a laptop report](https://github.com/Little-Jef/volt-battery-buddy/issues/new?template=laptop-report.yml), even if everything worked.
+Volt was made on one laptop, so every other model and desktop is a guess until someone tries it. [Fill in a laptop report](https://github.com/Little-Jef/volt-battery-buddy/issues/new?template=laptop-report.yml), even if everything worked.
 
 The form asks for Volt's diagnostics, which only read information and change nothing:
 
 ```sh
-volt-battery-diagnose                                     # if you installed the .deb or used pipx
-python3 ~/.local/share/volt/battery_limit.py diagnose     # if you used install.sh
-python3 battery_limit.py diagnose                         # from a checkout
+volt-battery-diagnose                                        # if you installed the .deb or used pipx
+python3 ~/.local/share/volt/battery_limit.py diagnose        # if you used install.sh
+python3 src/volt_buddy/power/battery_limit.py diagnose       # from a checkout
 ```
 
 They list your laptop model, Linux version, desktop and battery readings. They leave out serial numbers and your name.
 
-## Report a bug or suggest something
-
-[Open an issue](https://github.com/Little-Jef/volt-battery-buddy/issues/new/choose) and pick the form that fits. For a bigger change, please open an issue before writing the code, so we can agree on it first.
-
 ## Change the code
 
-Run Volt from a checkout, after quitting any other copy of him:
+For a bigger change, please open an issue first, so we can agree on it before you write it.
+
+### 1. Get him running
+
+You need Linux, Python 3.10 or newer, and PyQt6 from your distribution. Update your system before installing PyQt6: mixing old and new versions of Qt can stop your desktop from opening.
+
+```sh
+sudo apt install python3-pyqt6 libxss1     # Debian, Ubuntu, Mint, Kali
+sudo dnf install python3-pyqt6 libXScrnSaver   # Fedora
+sudo pacman -Syu python-pyqt6 libxss       # Arch
+```
+
+[Fork the project](https://github.com/Little-Jef/volt-battery-buddy/fork), clone your fork, and start Volt from it. Quit any other copy of him first, as only one can run at a time.
 
 ```sh
 sh start.sh
 ```
 
-Run the tests before you send a pull request. They use a pretend desktop and battery, so they never touch your real one:
+He uses the same settings and memories as an installed Volt, and the first time he starts he also adds himself to the programs that start at login. To leave all that alone, give him an empty home folder:
 
 ```sh
-python3 -m unittest discover tests
+XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority} HOME=$(mktemp -d) sh start.sh
 ```
 
-The [README](README.md#for-developers) lists what each file does. A few things to keep in mind:
+### 2. Find the right place
+
+| I want to change... | Look in |
+|---|---|
+| What Volt decides to do, and when | `src/volt_buddy/buddy.py` |
+| How he looks, moves and feels, his outfits and tricks | `src/volt_buddy/character/` |
+| His right-click menu, battery and settings pages, night checklist | `src/volt_buddy/windows/` |
+| The dashboard (one file per page in `pages/`) | `src/volt_buddy/dashboard/` |
+| What he notices: windows, Wi-Fi, USB, music, the screen | `src/volt_buddy/computer/` |
+| Battery readings and the charge limit | `src/volt_buddy/power/` |
+| The version for Wayland without XWayland | `src/volt_buddy/wayland/` |
+| The `volt` terminal command | `src/volt_buddy/remote.py` |
+| The `.deb` and releases | `packaging/` |
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how these fit together.
+
+### 3. Run the tests
+
+They use a pretend desktop and battery, so they never touch your real ones. They take about a minute.
+
+```sh
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover tests               # everything
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover tests -p test_mood.py   # one area
+```
+
+Test files are named after the area they cover. For anything Volt does, start your test class from `VoltCase` in `tests/support.py`. If you change the battery code, Wayland or stored data, read [docs/TESTING.md](docs/TESTING.md) too.
+
+### 4. Send a pull request
+
+Keep it to one change, say how you tried it, and add a picture if it changes how something looks. The tests run on every pull request.
+
+## What to keep in mind
 
 - **Battery and firmware code needs extra care.** Say which laptop you tested a change on, and add a test with made-up battery files, like the ones in `tests/test_limit.py`.
 - **Volt stays private.** He never connects to the internet or reads what's in your windows.
 - **Volt stays light.** He runs all day, on battery too, so avoid work that repeats when nothing has changed.
 - **He uses only Python and PyQt6,** so he's easy to install.
 
-### Companion data and desktop testing
+## Good first changes
 
-The companion uses SQLite in the existing user data folder. System samples,
-including connection names, are enabled by default and pruned after 30 days
-while Volt runs; tasks, reminders and completed focus sessions have separate
-lifetimes. Do not collect application or website history. Keep history pause and
-deletion behavior consistent, including Volt's separate battery-health CSV.
-UPower history and exported files are not managed by the delete control.
+### A new outfit
 
-Tests should use temporary data, fake counters and simulated hardware, never write
-to real firmware, and exercise missing services and storage failures. Test reminder
-dialog fallback as well as notifications. Report the desktop, compositor and
-session type, and distinguish actual desktop testing from mocks. The native
-Wayland fallback is a normal dashboard with an opt-in experimental layer-shell
-pet. Its movement and input region were exercised on headless Sway; the
-unsupported-compositor fallback was exercised on headless Weston. Neither has
-been verified in actual KDE or GNOME desktop sessions. Native global desktop
-capabilities must not be claimed without a tested backend. Lenovo `Long_Life`
-is an unverified firmware mode, not a guaranteed numerical charge cap.
+All in `src/volt_buddy/character/outfits.py`:
 
-Companion needs and milestone unlocks live in `mind.json`. Need decay uses
-running monotonic time and must pause when locked or screen-off, with no offline
-catch-up or friendship penalty. Count treats only on consumption and games only
-on completion; exercise cancellation, keyboard alternatives, monitor changes and
-write failures. Headless Qt tests do not verify a real desktop's input masks,
-stacking or lock detection. Keep native Wayland's unsupported care and play
-controls disabled and explicitly labeled.
+1. Draw it. Things on his head go in `draw_companion_accessory`; add the name to the list in `draw_headwear` too. Clothes go in `draw_body_accessory`. If they cover the bolt on his belly, add their colors to `GARMENT_COLORS`; if not, add the name to the list at the top of `draw_body_accessory`.
+2. Add its key and label to `WARDROBE`, and a short description to `STORIES`.
+3. To make people earn it, add it to `MILESTONES`.
+4. For a holiday, add its dates to `for_today`, and what he says to `FESTIVE` in `buddy.py`.
 
-[Qt documents](https://doc.qt.io/qt-6/application-windows.html#wayland-peculiarities)
-that normal XDG Shell clients generally cannot position their top-level windows.
-[LayerShellQt](https://invent.kde.org/plasma/layer-shell-qt) targets the
-`wlr-layer-shell` protocol, which requires compositor support; it is not a
-drop-in, verified PyQt solution for every desktop. The optional pet requires
-`wayland-info`, compatible QtQml/QtQuick Python bindings and QML modules, and
-the LayerShellQt QML module. Keep the existing XWayland pet as the default where
-an X11 display is available until native behavior and packaging are tested on
-actual desktops.
+Check it at every size, while he's moving, and with his sign and headphones. Then add it to the names in `test_companion_outfits_draw_details_on_the_body_in_both_rendering_paths` if it has clothes, run `test_outfits.py`, and put a picture in your pull request.
 
-## A good first change: a new outfit
+### A new trick
 
-1. In `outfits.py`, draw it using the appropriate clothing or headwear hook.
-2. Add its key and label to `WARDROBE` and its description to `STORIES`. For an unlockable look, define its
-   milestone in `MILESTONES` and show a concise requirement in the wardrobe.
-3. Check rendering at different sizes and poses, including the sign and headphones.
-4. For a holiday outfit, add its dates to `for_today` in `outfits.py`, and what he says to `FESTIVE` in `buddy.py`.
+1. In `src/volt_buddy/character/tricks.py`, add it to `TRICK_LIST` and describe its movement in `trick_frame`. It has to end where it began, and `gentle` should be a calmer version.
+2. In `buddy.py`, give him a pose for it in `pose`. If it needs room, say so in `trick_unavailable`.
+3. If it has props, draw them in `paint_trick_effects` in `character/prop.py`, and add its name beside `"skywriting", "juggle", "vanish"` in `do_trick` and `step_trick`.
 
-Please include a picture of him wearing it in your pull request.
+The dashboard, the `volt trick` command and the surprise trick pick it up from `TRICK_LIST` by themselves. Run `test_tricks.py` and `test_volt_tricks.py`, which check every trick on the list.
 
 By contributing, you agree to share your work under the project's [MIT license](LICENSE).

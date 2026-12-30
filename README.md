@@ -360,31 +360,22 @@ pauses when Volt detects a lock or screen-off state, but companion timers remain
 
 ## For developers
 
-Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) has ideas for every skill level.
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) gets you from a fresh copy to your first change.
 
-| File | What it does |
-|---|---|
-| `buddy.py` | What Volt decides to do |
-| `rig.py`, `outfits.py`, `prop.py` | How he moves, what he wears, and his toys |
-| `mind.py` | His moods and memory |
-| `panel.py`, `menu.py`, `night.py` | The windows |
-| `companion_panel.py`, `companion_native.py`, `companion_overlay.py`, `companion_data.py`, `companion_metrics.py` | Companion tools, native dashboard and experimental pet, local storage and system sampling |
-| `desktop.py`, `senses.py`, `system.py` | What he notices about the computer |
-| `awake.py` | Keeping the screen on |
-| `remote.py`, `volt` | The `volt` command |
-| `battery.py`, `battery_limit.py` | Battery readings and the charge limit |
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) shows how the code fits together. Some handy commands:
 
 ```sh
+sh start.sh                          # start Volt from a checkout
 python3 -m unittest discover tests   # run the tests
 python3 docs/make_pictures.py        # redraw the pictures above (needs Pillow)
 sh packaging/make_deb.sh             # build the .deb into dist/
-sh make_release.sh 2.2.0             # pack a whole release into dist/
+sh packaging/make_release.sh 2.2.0   # pack a whole release into dist/
 ```
 
 To collect read-only battery and desktop compatibility information:
 
 ```sh
-python3 battery_limit.py diagnose
+python3 src/volt_buddy/power/battery_limit.py diagnose
 ```
 
 There's also a Python package with the app and diagnostics commands. Most distributions
