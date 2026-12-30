@@ -153,9 +153,9 @@ class VoltCase(unittest.TestCase):
         if isinstance(popup, Menu):
             popup.close()
             QTest.qWait(150)
-        if self.volt.companion is not None:
-            self.volt.companion.shutdown()
-            self.volt.companion.close()
+        if self.volt.dashboard is not None:
+            self.volt.dashboard.shutdown()
+            self.volt.dashboard.close()
         self.volt.close()
 
     def replace(self, where, name, new):

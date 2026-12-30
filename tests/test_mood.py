@@ -56,18 +56,18 @@ class MoodTest(VoltCase):
     def test_mood_stays_in_sync_through_care_decay_and_size_changes(self):
         self.run_for(3)
         self.volt.mind.memory.update(joy=0.35, fullness=30.001, playfulness=70.0)
-        self.volt.open_companion()
-        self.assertIn("content", self.volt.companion.mood_badge.text())
+        self.volt.open_dashboard()
+        self.assertIn("content", self.volt.dashboard.mood_badge.text())
         self.volt.next_watch = self.volt.clock + 100
         self.volt.mind.advance_care(3.6)
         self.volt.pose(0.016)
         self.assertEqual(self.volt.feeling, "grumpy")
-        self.assertIn("grumpy", self.volt.companion.mood_badge.text())
+        self.assertIn("grumpy", self.volt.dashboard.mood_badge.text())
         for size in ("small", "large"):
             self.volt.panel.choices["size"].buttons[size].click()
 
             def check_mood(_time):
-                self.assertEqual(self.volt.companion_state()["mood"], "grumpy")
+                self.assertEqual(self.volt.character_state()["mood"], "grumpy")
                 self.assertEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
 
             self.run_for(2, each=check_mood)
@@ -76,7 +76,7 @@ class MoodTest(VoltCase):
         self.volt.mind.memory.update(joy=0.9, fullness=70.0)
         self.volt.pose(0.016)
         self.assertEqual(self.volt.feeling, "cheerful")
-        self.assertIn("cheerful", self.volt.companion.mood_badge.text())
+        self.assertIn("cheerful", self.volt.dashboard.mood_badge.text())
         self.assertNotEqual(tuple(self.volt.rig.target[key] for key in FACE), MOODS["grumpy"])
 
     def test_grumpy_expression_survives_dizziness_and_chewing(self):
@@ -113,7 +113,7 @@ class MoodTest(VoltCase):
         (folder / "mind.json").write_text("not json")
         self.assertEqual(Mind(folder / "mind.json").memory["pets"], 0)
 
-    def test_companion_needs_migrate_persist_and_do_not_age_offline(self):
+    def test_needs_migrate_persist_and_do_not_age_offline(self):
         folder = Path(tempfile.mkdtemp())
         path = folder / "mind.json"
         path.write_text('{"joy": 0.8, "bond": 0.5, "pets": 9}')
@@ -153,7 +153,7 @@ class MoodTest(VoltCase):
     def test_treats_count_only_when_eaten_and_cannot_count_twice(self):
         self.run_for(3)
         self.assertTrue(self.volt.care_action("berry")[0])
-        self.volt.companion.cancel_treat_requested.emit()
+        self.volt.dashboard.cancel_treat_requested.emit()
         self.assertEqual(self.volt.mind.memory["treats"], 0)
         self.assertFalse(self.volt.bug.isVisible())
         for kind in ("bug", "berry", "star"):
@@ -173,17 +173,17 @@ class MoodTest(VoltCase):
         self.run_for(3)
         self.volt.mind.memory["playfulness"] = 40
         self.volt.dashboard_play("bubbles")
-        self.assertTrue(self.volt.companion.pop_button.isEnabled())
-        self.volt.companion.pop_button.click()
+        self.assertTrue(self.volt.dashboard.pop_button.isEnabled())
+        self.volt.dashboard.pop_button.click()
         self.volt.cancel_game()
         self.assertEqual(self.volt.mind.memory["plays"], 0)
         self.volt.dashboard_play("bubbles")
         for _ in range(4):
-            self.volt.companion.pop_button.click()
+            self.volt.dashboard.pop_button.click()
         self.volt.finish_game()
         self.assertEqual(self.volt.mind.memory["plays"], 1)
         self.assertEqual(self.volt.mind.memory["playfulness"], 60)
-        self.assertFalse(self.volt.companion.pop_button.isEnabled())
+        self.assertFalse(self.volt.dashboard.pop_button.isEnabled())
         self.assertIsNone(self.volt.game)
 
     def test_keyboard_fetch_finishes_and_tokens_stay_on_screen(self):
@@ -240,7 +240,7 @@ class MoodTest(VoltCase):
         with mock.patch.object(self.volt.mind, "save", side_effect=OSError("disk full")):
             with self.assertLogs(level="ERROR"):
                 self.volt.dashboard_care("pet")
-        self.assertIn("disk full", self.volt.companion.status.text())
+        self.assertIn("disk full", self.volt.dashboard.status.text())
 
     def test_gets_sleepy_towards_bedtime(self):
         m = self.volt.mind

@@ -228,7 +228,7 @@ class DesktopTest(VoltCase):
         self.run_for(6)
         self.volt.toggle_panel()
         QTest.qWait(600)
-        self.assertTrue(right.contains(self.volt.companion.geometry().center()))
+        self.assertTrue(right.contains(self.volt.dashboard.geometry().center()))
 
     def test_monitors_above_each_other(self):
         self.volt.next_walk = 1e9

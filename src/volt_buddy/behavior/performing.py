@@ -12,8 +12,8 @@ class Performing:
         success, message = self.told_trick(name)
         if not success:
             self.say(message, 4)
-            if self.companion is not None:
-                self.companion.announce(message)
+            if self.dashboard is not None:
+                self.dashboard.announce(message)
 
     def dashboard_trick_unavailable(self, name):
         if self.game is not None:
@@ -31,10 +31,10 @@ class Performing:
             success, message = False, "Finish the current game before asking for a trick."
         else:
             success, message = self.told_trick(name or None)
-        self.companion.trick_message.setText(
+        self.dashboard.trick_message.setText(
             "Volt is getting ready!" if success else message)
-        self.companion.trick_message.show()
-        self.companion.announce("Volt is showing you a trick." if success else message)
+        self.dashboard.trick_message.show()
+        self.dashboard.announce("Volt is showing you a trick." if success else message)
 
     def can_loop(self):
         area = self.area()

@@ -90,12 +90,12 @@ def windows():
     volt.settings.update(limit="80", limit_checked="Jun 10 at 09:12")
     volt.panel.show_mode()
     volt.mind.memory.update(met="2026-05-20", days=18, bond=0.4, joy=0.8, pets=42, treats=17, throws=6)
-    dashboard = volt.companion
+    dashboard = volt.dashboard
     dashboard.live_sampler.read = lambda *_args, **_options: {
         "cpu": 12.0, "memory": 5.2 * 2**30, "memory_total": 16 * 2**30, "temperature": 48,
         "disk_free": 210 * 2**30, "disk_total": 460 * 2**30, "battery": INFO["percent"]}
     dashboard.resize(920, 680)
-    volt.open_companion()
+    volt.open_dashboard()
     QTest.qWait(900)
     save(dashboard.grab(), "dashboard.png")
     volt.panel.turn_to(0)

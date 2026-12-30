@@ -7,7 +7,7 @@ from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 import volt_buddy
 
 STYLE = """
-QDialog#companion { background: #101019; color: #eef0f8; }
+QDialog#dashboard { background: #101019; color: #eef0f8; }
 QWidget { color: #eef0f8; font-size: 13px; }
 QWidget#sidebar { background: #181725; border-right: 1px solid #312d43; }
 QLabel#brand { color: #f8f2ff; font-size: 25px; font-weight: 800; }

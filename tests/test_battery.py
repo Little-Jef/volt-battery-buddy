@@ -205,7 +205,7 @@ class BatteryTest(VoltCase):
         self.run_for(2)
         p = self.volt.panel
         self.volt.toggle_panel()
-        self.assertTrue(self.volt.companion.isVisible())
+        self.assertTrue(self.volt.dashboard.isVisible())
         p.turn_to(0)
         for _ in range(50):  # it counts up in real time, which takes longer on a busy computer
             if p.values["percent"].text() == "60%" and p.values["hours"].text() == "3h 00m":
@@ -220,7 +220,7 @@ class BatteryTest(VoltCase):
         self.assertIsNotNone(p.gauges["cpu"].value)
         p.pop_close()
         QTest.qWait(400)
-        self.assertFalse(p.gauge_timer.isActive() or self.volt.companion.isVisible())
+        self.assertFalse(p.gauge_timer.isActive() or self.volt.dashboard.isVisible())
 
     def test_charging_sparks_come_in_waves(self):
         self.battery.update(plugged=True, status="Charging")
@@ -296,7 +296,7 @@ class BatteryTest(VoltCase):
         self.assertFalse(self.volt.settings.get("record_history", False))
         for wanted in (True, False):
             with self.subTest(wanted=wanted), mock.patch.object(battery, "log_health") as log:
-                self.volt.companion.health_recording.setChecked(wanted)
+                self.volt.dashboard.health_recording.setChecked(wanted)
                 self.volt.next_log = 0
                 self.volt.sense()
                 self.assertEqual(log.called, wanted)

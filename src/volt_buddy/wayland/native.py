@@ -10,11 +10,11 @@ from PyQt6.QtCore import QObject, QProcess, QTimer
 
 from volt_buddy.computer.senses import Senses
 from volt_buddy.dashboard.data import Store
-from volt_buddy.dashboard.window import CompanionPanel
+from volt_buddy.dashboard.window import Dashboard
 from volt_buddy.power import battery
 
 
-class NativeCompanion(QObject):
+class NativeDashboard(QObject):
     def __init__(self):
         super().__init__()
         self.settings = battery.load_settings()
@@ -25,23 +25,23 @@ class NativeCompanion(QObject):
         self.store = Store(battery.DATA / "companion.sqlite3")
         try:
             self.store.prune()
-            self.panel = CompanionPanel(self.store, self.settings, self.senses.temperature,
+            self.dashboard = Dashboard(self.store, self.settings, self.senses.temperature,
                                         lambda: self.info, lambda: self.locked)
         except (sqlite3.Error, OSError):
             self.store.close()
             raise
-        self.panel.capabilities.setText(
+        self.dashboard.capabilities.setText(
             "Native Wayland mode: the optional experimental pet walks along one screen edge. "
             "Window perching, pointer following, battery controls, the night checklist and "
             "the volt command need XWayland. Lock detection depends on your desktop.")
-        self.panel.capabilities.show()
-        self.panel.battery_button.setEnabled(False)
-        self.panel.battery_button.hide()
-        self.panel.native_controls.show()
-        self.panel.native_pet.clicked.connect(self.toggle_pet)
-        self.panel.native_hide.clicked.connect(self.panel.hide)
-        self.panel.start_focus.connect(self.start_focus)
-        self.panel.stop_focus.connect(self.stop_focus)
+        self.dashboard.capabilities.show()
+        self.dashboard.battery_button.setEnabled(False)
+        self.dashboard.battery_button.hide()
+        self.dashboard.native_controls.show()
+        self.dashboard.native_pet.clicked.connect(self.toggle_pet)
+        self.dashboard.native_hide.clicked.connect(self.dashboard.hide)
+        self.dashboard.start_focus.connect(self.start_focus)
+        self.dashboard.stop_focus.connect(self.stop_focus)
         self.overlay = None
         self.shutting_down = False
         self.probe_expired = False
@@ -55,13 +55,13 @@ class NativeCompanion(QObject):
         self.refresh_timer.start(10000)
 
     def show(self):
-        self.panel.show()
-        self.panel.raise_()
-        self.panel.activateWindow()
+        self.dashboard.show()
+        self.dashboard.raise_()
+        self.dashboard.activateWindow()
         try:
-            self.panel.refresh()
+            self.dashboard.refresh()
         except sqlite3.Error as error:
-            self.panel.report_error(f"Could not read Volt's companion data: {error}")
+            self.dashboard.report_error(f"Could not read Volt's companion data: {error}")
 
     def refresh_battery(self):
         self.info = battery.read()
@@ -71,7 +71,7 @@ class NativeCompanion(QObject):
     def set_locked(self, locked):
         self.locked = locked
         if locked:
-            self.panel.reset_sampling()
+            self.dashboard.reset_sampling()
         if self.overlay is not None:
             self.overlay.set_locked(locked)
             self.update_pet_pause()
@@ -82,10 +82,11 @@ class NativeCompanion(QObject):
             return
         command = shutil.which("wayland-info")
         if not command:
-            self.panel.report_error("The experimental pet needs wayland-info to check compositor support.")
+            self.dashboard.report_error("The experimental pet needs wayland-info to check "
+                                        "compositor support.")
             return
-        self.panel.native_pet.setEnabled(False)
-        self.panel.status.setText("Checking Wayland compositor support...")
+        self.dashboard.native_pet.setEnabled(False)
+        self.dashboard.status.setText("Checking Wayland compositor support...")
         self.probe_expired = False
         self.probe_timer.start(3000)
         self.probe.start(command, ["-i", "zwlr_layer_shell_v1"])
@@ -97,49 +98,49 @@ class NativeCompanion(QObject):
     def probe_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self.probe_timer.stop()
-            self.panel.native_pet.setEnabled(True)
+            self.dashboard.native_pet.setEnabled(True)
             if not self.shutting_down:
-                self.panel.report_error(f"Could not check Wayland support: {self.probe.errorString()}")
+                self.dashboard.report_error(f"Could not check Wayland support: {self.probe.errorString()}")
 
     def probe_finished(self, code, status):
         self.probe_timer.stop()
-        self.panel.native_pet.setEnabled(True)
+        self.dashboard.native_pet.setEnabled(True)
         if self.shutting_down:
             return
         if self.probe_expired:
-            self.panel.report_error("The Wayland capability check timed out.")
+            self.dashboard.report_error("The Wayland capability check timed out.")
             return
         if code or status != QProcess.ExitStatus.NormalExit:
             detail = bytes(self.probe.readAllStandardError()).decode(errors="replace").strip()
-            self.panel.report_error(f"Could not check Wayland support: {detail or 'wayland-info failed'}")
+            self.dashboard.report_error(f"Could not check Wayland support: {detail or 'wayland-info failed'}")
             return
         output = bytes(self.probe.readAllStandardOutput()).decode(errors="replace")
         if not any(line.strip().startswith("interface: 'zwlr_layer_shell_v1',")
                    for line in output.splitlines()):
-            self.panel.report_error("This compositor does not advertise the layer-shell protocol.")
+            self.dashboard.report_error("This compositor does not advertise the layer-shell protocol.")
             return
         render_loop = os.environ.get("QSG_RENDER_LOOP", "")
         if render_loop not in ("", "basic"):
-            self.panel.report_error("The experimental pet requires Qt's basic render loop.")
+            self.dashboard.report_error("The experimental pet requires Qt's basic render loop.")
             return
         os.environ["QSG_RENDER_LOOP"] = "basic"
         try:
             from volt_buddy.wayland.overlay import NativeOverlay
             self.overlay = NativeOverlay(self.show, self.pet_closed, self.info)
         except (ImportError, OSError, RuntimeError) as error:
-            self.panel.report_error(f"Could not start the experimental pet: {error}")
+            self.dashboard.report_error(f"Could not start the experimental pet: {error}")
             return
-        self.panel.native_pet.setText("Stop experimental desktop pet")
-        self.panel.native_hide.setEnabled(True)
-        self.panel.status.setText("Experimental pet active. Click Volt to open the dashboard.")
+        self.dashboard.native_pet.setText("Stop experimental desktop pet")
+        self.dashboard.native_hide.setEnabled(True)
+        self.dashboard.status.setText("Experimental pet active. Click Volt to open the dashboard.")
         self.overlay.set_locked(self.locked)
         self.update_pet_pause()
 
     def pet_closed(self):
         self.overlay = None
-        self.panel.native_pet.setText("Start experimental desktop pet")
-        self.panel.native_hide.setEnabled(False)
-        if not self.shutting_down and not self.panel.isVisible():
+        self.dashboard.native_pet.setText("Start experimental desktop pet")
+        self.dashboard.native_hide.setEnabled(False)
+        if not self.shutting_down and not self.dashboard.isVisible():
             self.show()
 
     def update_pet_pause(self):
@@ -149,15 +150,15 @@ class NativeCompanion(QObject):
 
     def start_focus(self):
         self.session = ("work", uuid.uuid4().hex, time.monotonic() + 25 * 60)
-        self.panel.focus_status.setText("Focus timer: 25 minutes started")
-        self.panel.set_focus_countdown(25 * 60)
+        self.dashboard.focus_status.setText("Focus timer: 25 minutes started")
+        self.dashboard.set_focus_countdown(25 * 60)
         self.focus_timer.start(1000)
         self.update_pet_pause()
 
     def stop_focus(self):
         self.session = None
         self.focus_timer.stop()
-        self.panel.focus_status.setText("Focus timer: stopped")
+        self.dashboard.focus_status.setText("Focus timer: stopped")
         self.update_pet_pause()
 
     def check_focus(self):
@@ -166,25 +167,25 @@ class NativeCompanion(QObject):
         kind, session_id, end = self.session
         now = time.monotonic()
         if now < end:
-            self.panel.set_focus_countdown(math.ceil(end - now))
+            self.dashboard.set_focus_countdown(math.ceil(end - now))
             return
         if kind == "work":
             try:
                 self.store.record_focus(session_id, time.time() - (now - end))
-                self.panel.refresh()
+                self.dashboard.refresh()
             except sqlite3.Error as error:
-                self.panel.report_error(f"Could not save focus session: {error}")
-            self.panel.notify("Time for a break!", title="Focus complete")
+                self.dashboard.report_error(f"Could not save focus session: {error}")
+            self.dashboard.notify("Time for a break!", title="Focus complete")
             if now < end + 300:
                 self.session = ("break", None, end + 300)
-                self.panel.focus_status.setText("Focus complete; break in progress")
-                self.panel.set_focus_countdown(math.ceil(end + 300 - now))
+                self.dashboard.focus_status.setText("Focus complete; break in progress")
+                self.dashboard.set_focus_countdown(math.ceil(end + 300 - now))
                 self.update_pet_pause()
                 return
         self.session = None
         self.focus_timer.stop()
-        self.panel.focus_status.setText("Focus timer: complete")
-        self.panel.set_focus_countdown(0)
+        self.dashboard.focus_status.setText("Focus timer: complete")
+        self.dashboard.set_focus_countdown(0)
         self.update_pet_pause()
 
     def shutdown(self):
@@ -198,4 +199,4 @@ class NativeCompanion(QObject):
             self.overlay = None
         self.focus_timer.stop()
         self.refresh_timer.stop()
-        self.panel.shutdown()
+        self.dashboard.shutdown()

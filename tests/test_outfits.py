@@ -33,8 +33,8 @@ class OutfitTest(VoltCase):
         self.run_for(3)
         self.volt.show_menu()
         self.pick("Wardrobe")
-        self.assertEqual(self.volt.companion.page_title.text(), "Wardrobe")
-        self.volt.companion.wardrobe_buttons["hacker"].click()
+        self.assertEqual(self.volt.dashboard.page_title.text(), "Wardrobe")
+        self.volt.dashboard.wardrobe_buttons["hacker"].click()
         self.assertEqual(self.volt.settings["outfit"], "hacker")
         self.volt.panel.pop_close()
         self.run_for(4)
@@ -79,7 +79,7 @@ class OutfitTest(VoltCase):
                             self.volt.rig.paint(painter)
                             painter.end()
 
-    def test_companion_outfits_draw_details_on_the_body_in_both_rendering_paths(self):
+    def test_outfits_draw_details_on_the_body_in_both_rendering_paths(self):
         def render(outfit, moving):
             rig = Rig()
             rig.configure({"show_sign": False, "show_cable": False})

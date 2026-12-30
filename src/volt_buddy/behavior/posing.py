@@ -19,10 +19,10 @@ class Posing:
         """Pick a mood and joint targets for whatever is going on."""
         rig, info = self.rig, self.info
         feeling = self.feeling
-        if feeling != self.last_companion_mood:
-            self.last_companion_mood = feeling
-            if self.companion is not None and self.companion.isVisible():
-                self.companion.refresh_system()
+        if feeling != self.last_shown_mood:
+            self.last_shown_mood = feeling
+            if self.dashboard is not None and self.dashboard.isVisible():
+                self.dashboard.refresh_system()
         plugged = info["plugged"]
         grounded = (self.state in ("stand", "walk", "sleep")
                     or self.state == "wait" and not self.hovering)

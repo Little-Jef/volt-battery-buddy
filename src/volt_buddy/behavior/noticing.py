@@ -155,8 +155,8 @@ class Noticing:
         if locked:
             self.cancel_game()
             self.cancel_trick()
-        if locked and getattr(self, "companion", None):
-            self.companion.reset_sampling()
+        if locked and getattr(self, "dashboard", None):
+            self.dashboard.reset_sampling()
         if not locked:
             self.timer.setInterval(16)
 

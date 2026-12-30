@@ -69,7 +69,7 @@ While standing he can also perform an **act**, a short gesture like stretching. 
 - **Outside events** arrive as Qt signals from `Senses`. `react` queues them, and `REACTIONS` says which matter most.
 - **Windows** emit signals too, and `Buddy.__init__` connects them. Where a window needs to ask Volt something, `Buddy` gives it a function to call, such as `panel.about`. The windows never import `Buddy`.
 - **Settings** are one dictionary, saved as `settings.json`. `Panel.set_option` changes one and saves it, then `Buddy.setting_changed` responds.
-- **The dashboard** is one class, `CompanionPanel`, put together from the classes in `pages/`. It works the same way as `Buddy`.
+- **The dashboard** is one class, `Dashboard`, put together from the classes in `pages/`. It works the same way as `Buddy`.
 
 ## Two things to be careful with
 

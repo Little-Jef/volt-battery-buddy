@@ -8,7 +8,7 @@ from volt_buddy.character import outfits
 
 
 class Feelings:
-    def companion_state(self):
+    def character_state(self):
         bedtime = self.settings.get("bedtime", BEDTIME)
         return {
             "mood": self.feeling,
@@ -26,9 +26,9 @@ class Feelings:
         except OSError as error:
             logging.exception("Could not save Volt's memories")
             message = f"Could not save Volt's memories: {error}"
-            if self.companion is not None:
-                self.companion.status.setText(message)
-                self.companion.announce(message)
+            if self.dashboard is not None:
+                self.dashboard.status.setText(message)
+                self.dashboard.announce(message)
             self.say("Couldn't save my memories", 6)
 
     @property
@@ -98,10 +98,10 @@ class Feelings:
 
     def dashboard_outfit(self, name):
         if self.choose_outfit(name):
-            self.companion.wardrobe_note.setText("Volt's new look is ready!")
+            self.dashboard.wardrobe_note.setText("Volt's new look is ready!")
         else:
-            self.companion.wardrobe_note.setText("That outfit is not unlocked yet.")
-        self.companion.update_wardrobe(self.companion_state())
+            self.dashboard.wardrobe_note.setText("That outfit is not unlocked yet.")
+        self.dashboard.update_wardrobe(self.character_state())
 
     def dress(self):
         """Change clothes if needed, with a twirl if he's free to do one."""

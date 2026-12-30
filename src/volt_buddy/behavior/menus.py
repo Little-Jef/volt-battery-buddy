@@ -14,35 +14,35 @@ SCREEN_TIME = {"screen_on": 3.0, "screen_off": 1.6}  # seconds to light up a lit
 
 
 class Menus:
-    def open_companion(self):
-        if self.companion is None:
-            self.show_companion_error()
+    def open_dashboard(self):
+        if self.dashboard is None:
+            self.show_storage_error()
             return
         self.panel.pop_open()
         try:
-            self.companion.refresh()
+            self.dashboard.refresh()
         except sqlite3.Error as error:
-            self.companion.status.setText(f"Could not read Volt's companion data: {error}")
+            self.dashboard.status.setText(f"Could not read Volt's companion data: {error}")
 
     def open_care(self):
-        self.open_companion()
-        if self.companion is not None:
-            self.companion.navigation.setCurrentRow(5)
+        self.open_dashboard()
+        if self.dashboard is not None:
+            self.dashboard.navigation.setCurrentRow(5)
 
     def open_trick_showcase(self):
         self.open_care()
-        if self.companion is not None:
-            scroll = self.companion.tabs.widget(5)
+        if self.dashboard is not None:
+            scroll = self.dashboard.tabs.widget(5)
             QTimer.singleShot(0, lambda: scroll.verticalScrollBar().setValue(
-                self.companion.trick_showcase.y()))
+                self.dashboard.trick_showcase.y()))
 
     def open_wardrobe(self):
-        self.open_companion()
-        if self.companion is not None:
-            self.companion.navigation.setCurrentRow(6)
+        self.open_dashboard()
+        if self.dashboard is not None:
+            self.dashboard.navigation.setCurrentRow(6)
 
-    def show_companion_error(self):
-        QMessageBox.warning(self, "Volt companion data unavailable", self.companion_error)
+    def show_storage_error(self):
+        QMessageBox.warning(self, "Volt companion data unavailable", self.storage_error)
 
     def show_menu(self):
         """Stop, take a bow, and open the menu beside him."""

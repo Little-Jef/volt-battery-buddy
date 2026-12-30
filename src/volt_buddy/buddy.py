@@ -42,7 +42,7 @@ from volt_buddy.computer.awake import Awake
 from volt_buddy.computer.desktop import FLOATING, Desktop
 from volt_buddy.computer.senses import Senses
 from volt_buddy.dashboard.data import Store
-from volt_buddy.dashboard.window import CompanionPanel
+from volt_buddy.dashboard.window import Dashboard
 from volt_buddy.power import battery
 from volt_buddy.windows.panel import Panel
 
@@ -181,39 +181,39 @@ class Buddy(Places, Moving, Noticing, Messages, Bedtime, Focusing, Feelings, Per
         if self.settings.get("keep_awake"):  # the lock screen may start later, and is asked then
             self.awake.keep(True)
         self.panel.helper_ended.connect(self.limit_lowered)
-        self.companion_store = self.companion = None
-        self.companion_error = None
+        self.store = self.dashboard = None
+        self.storage_error = None
         self.recent_interaction = ""
-        self.last_companion_mood = None
+        self.last_shown_mood = None
         try:
-            self.companion_store = Store(battery.DATA / "companion.sqlite3")
-            self.companion_store.prune()
-            self.companion = CompanionPanel(self.companion_store, self.settings, self.senses.temperature,
+            self.store = Store(battery.DATA / "companion.sqlite3")
+            self.store.prune()
+            self.dashboard = Dashboard(self.store, self.settings, self.senses.temperature,
                                             lambda: self.info, lambda: self.locked or self.frozen)
         except (sqlite3.Error, OSError) as error:
-            if self.companion_store is not None:
-                self.companion_store.close()
-                self.companion_store = None
-            self.companion_error = f"Could not open Volt's companion data: {error}"
-            QTimer.singleShot(0, self.show_companion_error)
-        if self.companion is not None:
+            if self.store is not None:
+                self.store.close()
+                self.store = None
+            self.storage_error = f"Could not open Volt's companion data: {error}"
+            QTimer.singleShot(0, self.show_storage_error)
+        if self.dashboard is not None:
             if not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
-                self.companion.set_screen_sleep_action(self.desktop.turn_screen_off)
-            self.companion.start_focus.connect(self.start_focus)
-            self.companion.stop_focus.connect(self.stop_focus)
-            self.companion.character_info = self.companion_state
-            self.companion.care_requested.connect(self.dashboard_care)
-            self.companion.cancel_treat_requested.connect(self.cancel_treat)
-            self.companion.play_requested.connect(self.dashboard_play)
-            self.companion.trick_requested.connect(self.dashboard_trick)
-            self.companion.trick_availability = self.dashboard_trick_unavailable
-            self.companion.cancel_play_requested.connect(self.cancel_game)
-            self.companion.pop_bubble_requested.connect(self.pop_bubble)
-            self.companion.outfit_requested.connect(self.dashboard_outfit)
-            self.companion.set_actions_enabled(True)
-            self.panel.attach_companion(self.companion)
-            self.companion.battery_settings.connect(lambda: self.panel.turn_to(0))
-        self.panel.companion_clicked.connect(self.open_companion)
+                self.dashboard.set_screen_sleep_action(self.desktop.turn_screen_off)
+            self.dashboard.start_focus.connect(self.start_focus)
+            self.dashboard.stop_focus.connect(self.stop_focus)
+            self.dashboard.character_info = self.character_state
+            self.dashboard.care_requested.connect(self.dashboard_care)
+            self.dashboard.cancel_treat_requested.connect(self.cancel_treat)
+            self.dashboard.play_requested.connect(self.dashboard_play)
+            self.dashboard.trick_requested.connect(self.dashboard_trick)
+            self.dashboard.trick_availability = self.dashboard_trick_unavailable
+            self.dashboard.cancel_play_requested.connect(self.cancel_game)
+            self.dashboard.pop_bubble_requested.connect(self.pop_bubble)
+            self.dashboard.outfit_requested.connect(self.dashboard_outfit)
+            self.dashboard.set_actions_enabled(True)
+            self.panel.attach_dashboard(self.dashboard)
+            self.dashboard.battery_settings.connect(lambda: self.panel.turn_to(0))
+        self.panel.dashboard_clicked.connect(self.open_dashboard)
         self.panel.wardrobe_clicked.connect(self.open_wardrobe)
 
         self.panel.about = lambda: self.mind.about(self.hour(), self.settings.get("bedtime", BEDTIME),
@@ -519,20 +519,20 @@ def main():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     if app.platformName().startswith("wayland") and not os.environ.get("DISPLAY"):
-        from volt_buddy.wayland.native import NativeCompanion
+        from volt_buddy.wayland.native import NativeDashboard
 
         try:
-            companion = NativeCompanion()
+            native = NativeDashboard()
         except (sqlite3.Error, OSError) as error:
             message = f"Could not open Volt's companion data: {error}"
             print(message, file=sys.stderr)
             QMessageBox.critical(None, "Volt companion data unavailable", message)
             sys.exit(3)
         app.setQuitOnLastWindowClosed(True)
-        companion.panel.finished.connect(app.quit)
-        signal.signal(signal.SIGUSR1, lambda *_: companion.show())
-        app.aboutToQuit.connect(companion.shutdown)
-        companion.show()
+        native.dashboard.finished.connect(app.quit)
+        signal.signal(signal.SIGUSR1, lambda *_: native.show())
+        app.aboutToQuit.connect(native.shutdown)
+        native.show()
         sys.exit(app.exec())
     try:
         buddy = Buddy()
@@ -541,8 +541,8 @@ def main():
         sys.exit(3)
     app.aboutToQuit.connect(buddy.cancel_game)
     app.aboutToQuit.connect(buddy.save_mind)
-    if buddy.companion is not None:
-        app.aboutToQuit.connect(buddy.companion.shutdown)
+    if buddy.dashboard is not None:
+        app.aboutToQuit.connect(buddy.dashboard.shutdown)
     signal.signal(signal.SIGUSR1, lambda *_: buddy.called())
     buddy.listen()
     app.aboutToQuit.connect(lambda: remote.address().unlink(missing_ok=True))

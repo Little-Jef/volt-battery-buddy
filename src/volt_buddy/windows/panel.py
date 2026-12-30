@@ -431,7 +431,7 @@ class Panel(QWidget):
     stay_changed = pyqtSignal(bool)
     setting_changed = pyqtSignal(str)
     quit_clicked = pyqtSignal()
-    companion_clicked = pyqtSignal()
+    dashboard_clicked = pyqtSignal()
     wardrobe_clicked = pyqtSignal()
 
     def __init__(self, settings):
@@ -448,8 +448,8 @@ class Panel(QWidget):
         self.origin = lambda: None       # where the panel unfolds from
         self.system = System()
         self.range = RANGES[0][0]
-        self.companion_window = None
-        self.companion_pages = []
+        self.dashboard = None
+        self.dashboard_pages = []
 
         frame = QWidget(self, objectName="panel")
         frame.setStyleSheet(STYLE)
@@ -474,9 +474,9 @@ class Panel(QWidget):
         top = QHBoxLayout()
         top.addWidget(QLabel("Volt, your desktop companion", objectName="title"))
         top.addStretch()
-        companion = QPushButton("Tools")
-        companion.clicked.connect(self.companion_clicked)
-        top.addWidget(companion)
+        dashboard = QPushButton("Tools")
+        dashboard.clicked.connect(self.dashboard_clicked)
+        top.addWidget(dashboard)
         close = QPushButton("Close")
         close.clicked.connect(self.pop_close)
         top.addWidget(close)
@@ -653,10 +653,10 @@ class Panel(QWidget):
         return page
 
     def turn_to(self, page):
-        if self.companion_window is not None:
-            target = self.companion_pages[page]
-            if self.companion_window.tabs.currentIndex() != target:
-                self.companion_window.navigation.setCurrentRow(target)
+        if self.dashboard is not None:
+            target = self.dashboard_pages[page]
+            if self.dashboard.tabs.currentIndex() != target:
+                self.dashboard.navigation.setCurrentRow(target)
                 return
         else:
             self.pages.setCurrentIndex(page)
@@ -670,8 +670,8 @@ class Panel(QWidget):
         else:
             self.memories.setText("\n".join(self.about()))
 
-    def attach_companion(self, companion):
-        self.companion_window = companion
+    def attach_dashboard(self, dashboard):
+        self.dashboard = dashboard
         for title, description in (
                 ("Battery", "Charge, health and battery controls."),
                 ("Computer", "See what your computer is working on."),
@@ -680,22 +680,22 @@ class Panel(QWidget):
             self.pages.removeWidget(page)
             page.setObjectName("legacyPage")
             page.layout().setContentsMargins(18, 18, 18, 18)
-            self.companion_pages.append(companion.add_page(title, description, page))
-        companion.tabs.currentChanged.connect(self.companion_page_changed)
-        companion.visibility_changed.connect(self.companion_visibility_changed)
+            self.dashboard_pages.append(dashboard.add_page(title, description, page))
+        dashboard.tabs.currentChanged.connect(self.dashboard_page_changed)
+        dashboard.visibility_changed.connect(self.dashboard_visibility_changed)
 
-    def companion_page_changed(self, index):
-        if index in self.companion_pages:
-            self.turn_to(self.companion_pages.index(index))
+    def dashboard_page_changed(self, index):
+        if index in self.dashboard_pages:
+            self.turn_to(self.dashboard_pages.index(index))
         else:
             self.gauge_timer.stop()
 
-    def companion_visibility_changed(self, visible):
+    def dashboard_visibility_changed(self, visible):
         self.opened = visible
         if visible:
             if self.info:
                 self.refresh(self.info)
-            self.companion_page_changed(self.companion_window.tabs.currentIndex())
+            self.dashboard_page_changed(self.dashboard.tabs.currentIndex())
         else:
             self.gauge_timer.stop()
 
@@ -707,16 +707,16 @@ class Panel(QWidget):
     # --- opening and closing --------------------------------------------
     def pop_open(self):
         """Unfold from Volt's sign to the center of the monitor he's on."""
-        if self.companion_window is not None:
-            if not self.companion_window.isVisible():
+        if self.dashboard is not None:
+            if not self.dashboard.isVisible():
                 area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
-                window = self.companion_window
+                window = self.dashboard
                 window.resize(min(window.width(), area.width()), min(window.height(), area.height()))
                 window.move(area.center() - window.rect().center())
                 self.refresh_chart()
-            self.companion_window.show()
-            self.companion_window.raise_()
-            self.companion_window.activateWindow()
+            self.dashboard.show()
+            self.dashboard.raise_()
+            self.dashboard.activateWindow()
             return
         if not self.isVisible():
             self.area = monitor_at(self.origin() or QApplication.primaryScreen().geometry().center())
@@ -729,8 +729,8 @@ class Panel(QWidget):
         self.animate(True)
 
     def pop_close(self):
-        if self.companion_window is not None:
-            self.companion_window.hide()
+        if self.dashboard is not None:
+            self.dashboard.hide()
             return
         if self.isVisible():
             self.animate(False)

@@ -52,8 +52,8 @@ class VoltMenuTest(VoltCase):
         again = buddy.Buddy()
         again.timer.stop()
         self.assertTrue(again.awake.on and again.panel.keep_awake.isChecked())
-        again.companion.shutdown()
-        again.companion.close()
+        again.dashboard.shutdown()
+        again.dashboard.close()
         again.close()
 
     def test_says_so_when_the_desktop_will_not_keep_the_screen_on(self):
@@ -94,7 +94,7 @@ class VoltMenuTest(VoltCase):
         self.assertIsNotNone(menu.flyout)
         menu.fold()
 
-    def test_right_click_menu_omits_companion_tools(self):
+    def test_right_click_menu_omits_dashboard_tools(self):
         self.run_for(2)
         self.volt.show_menu()
         names = [item.name for item in self.volt.menu.items]

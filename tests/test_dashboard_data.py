@@ -1,4 +1,4 @@
-"""Tests for local companion data; no real desktop or user data is touched."""
+"""Tests for the dashboard's saved data; no real desktop or user data is touched."""
 import sqlite3
 import stat
 import sys

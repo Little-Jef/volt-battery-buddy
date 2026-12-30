@@ -35,7 +35,7 @@ from volt_buddy.dashboard.pages.wardrobe import WardrobePage
 from volt_buddy.dashboard.style import STYLE, navigation_icon, volt_face_icon
 
 
-class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, SystemPage,
+class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, SystemPage,
                      PrivacyPage, QDialog):
     """The window itself: its sidebar, its timers, and keeping every page up to date."""
 
@@ -61,7 +61,7 @@ class CompanionPanel(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersP
         self.trick_availability = lambda _name: "Desktop tricks require the X11/XWayland pet."
         self.wardrobe_signature = None
         self.setWindowTitle("Volt — desktop companion")
-        self.setObjectName("companion")
+        self.setObjectName("dashboard")
         self.setStyleSheet(STYLE)
         self.resize(920, 680)
         self.sampler = Sampler()

@@ -49,11 +49,11 @@ class FocusTest(VoltCase):
 
     def test_focus_countdown_updates_to_minutes_and_seconds(self):
         self.volt.start_focus(1)
-        self.assertEqual(self.volt.companion.focus_countdown.current.text(), "01:00")
+        self.assertEqual(self.volt.dashboard.focus_countdown.current.text(), "01:00")
         _kind, _start, end = self.volt.focus
         self.skipped += end - self.volt.seconds() - 9.2
         self.volt.mind_the_timer()
-        self.assertEqual(self.volt.companion.focus_countdown.current.text(), "00:10")
+        self.assertEqual(self.volt.dashboard.focus_countdown.current.text(), "00:10")
 
     def test_focus_sign_is_visible_without_battery_sign_until_timer_ends(self):
         self.volt.panel.show_sign.setChecked(False)
@@ -104,12 +104,12 @@ class FocusTest(VoltCase):
     def test_only_completed_focus_is_recorded_once(self):
         self.volt.start_focus(1)
         self.volt.stop_focus()
-        self.assertEqual(self.volt.companion_store.summary(0, 10**12)[0], 0)
+        self.assertEqual(self.volt.store.summary(0, 10**12)[0], 0)
         self.volt.start_focus(1)
         self.skipped += 60
         self.volt.mind_the_timer()
         self.volt.mind_the_timer()
-        self.assertEqual(self.volt.companion_store.summary(0, 10**12)[0], 1)
+        self.assertEqual(self.volt.store.summary(0, 10**12)[0], 1)
 
     def test_focus_ending_while_you_are_away_or_locked(self):
         self.volt.next_walk = 1e9
