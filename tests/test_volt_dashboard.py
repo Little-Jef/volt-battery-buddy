@@ -7,6 +7,8 @@ import unittest
 import weakref
 from unittest import mock
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QLabel
 from support import VoltCase  # first, as it finds Volt's code
 
@@ -98,6 +100,29 @@ class VoltDashboardTest(VoltCase):
         self.assertTrue(window.task_text.isVisible())
         self.volt.toggle_dashboard()
         self.assertFalse(window.isVisible() or window.opened)
+
+    def test_every_page_fits_without_scrolling_sideways(self):
+        self.volt.open_dashboard()
+        window = self.volt.dashboard
+        for width in (1, 799, 800):  # as small as it goes, and either side of the sidebar changing
+            window.resize(width, 680)
+            for index in range(window.tabs.count()):
+                window.navigation.setCurrentRow(index)
+                QTest.qWait(20)
+                with self.subTest(width=window.width(), page=window.tabs.tabText(index)):
+                    self.assertEqual(window.tabs.widget(index).horizontalScrollBar().maximum(), 0)
+
+    def test_sidebar_shows_only_icons_in_a_small_window(self):
+        self.volt.open_dashboard()
+        window = self.volt.dashboard
+        item = window.navigation.item(window.page_index("Wardrobe"))
+        for width, text, tip in ((920, "Wardrobe", ""), (640, "", "Wardrobe"), (920, "Wardrobe", "")):
+            window.resize(width, 680)
+            QTest.qWait(20)
+            self.assertEqual((item.text(), item.toolTip()), (text, tip))
+            self.assertEqual(item.data(Qt.ItemDataRole.AccessibleTextRole), "Wardrobe")
+        window.show_page("Wardrobe")
+        self.assertEqual(window.page_title.text(), "Wardrobe")
 
     def test_battery_chart_fits_history_within_selected_range(self):
         controls = self.volt.dashboard

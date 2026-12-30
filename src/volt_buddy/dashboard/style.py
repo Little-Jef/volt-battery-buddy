@@ -118,6 +118,15 @@ def navigation_icon(title):
         painter.drawRoundedRect(QRectF(2, 3, 16, 11), 2, 2)
         painter.drawLine(QPointF(10, 14), QPointF(10, 17))
         painter.drawLine(QPointF(6, 17), QPointF(14, 17))
+    elif title == "Care & play":  # a heart
+        path = QPainterPath(QPointF(10, 17))
+        path.cubicTo(QPointF(-2, 9), QPointF(5, -1), QPointF(10, 6))
+        path.cubicTo(QPointF(15, -1), QPointF(22, 9), QPointF(10, 17))
+        painter.drawPath(path)
+    elif title == "Wardrobe":  # a T-shirt
+        painter.drawPolygon(*(QPointF(x, y) for x, y in (
+            (7, 3), (2, 6), (4, 10), (6, 9), (6, 17), (14, 17), (14, 9), (16, 10), (18, 6), (13, 3),
+            (10, 5))))
     else:
         painter.drawEllipse(QRectF(4, 4, 12, 12))
         painter.drawEllipse(QRectF(8, 8, 4, 4))

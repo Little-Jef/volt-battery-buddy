@@ -14,7 +14,7 @@ Two topics have their own pages: [charge limits](CHARGE-LIMIT.md) and [Wayland](
 
 ## Getting around
 
-- **Click him** to open the dashboard.
+- **Click him** to open the dashboard. In a small window its sidebar shows only icons. Point at one to see its name.
 - **Right-click him** for his menu. Point at **Do a trick** or **Focus** for more choices. With the keyboard, Right or Enter opens them, and Left or Escape goes back.
 - **Double-click him** for a trick.
 - **Drag or throw him** to move him. **Stay here** keeps him where you put him.

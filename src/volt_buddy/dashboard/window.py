@@ -39,6 +39,8 @@ from volt_buddy.dashboard.pages.tasks import TasksPage
 from volt_buddy.dashboard.pages.wardrobe import WardrobePage
 from volt_buddy.dashboard.style import STYLE, navigation_icon, volt_face_icon
 
+ROOMY, NARROWEST = 800, 640  # window widths: below the first, the sidebar shows only its icons
+
 
 class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, SystemPage,
                 PrivacyPage, BatteryPage, ComputerPage, SettingsPage, QDialog):
@@ -96,11 +98,9 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        sidebar = QWidget(objectName="sidebar")
+        self.sidebar = sidebar = QWidget(objectName="sidebar")
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(16, 26, 16, 20)
         side.setSpacing(8)
-        sidebar.setFixedWidth(205)
         brand = QWidget()
         brand_row = QHBoxLayout(brand)
         brand_row.setContentsMargins(0, 0, 0, 0)
@@ -111,10 +111,12 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
         face.setScaledContents(True)
         face.setAccessibleName("Volt")
         brand_row.addWidget(face)
-        brand_row.addWidget(QLabel("VOLT", objectName="brand"))
+        name = QLabel("VOLT", objectName="brand")
+        brand_row.addWidget(name)
         brand_row.addStretch()
         side.addWidget(brand)
-        side.addWidget(QLabel("YOUR LITTLE CO-PILOT", objectName="eyebrow"))
+        motto = QLabel("YOUR LITTLE CO-PILOT", objectName="eyebrow")
+        side.addWidget(motto)
         side.addSpacing(24)
         self.navigation = QListWidget(objectName="navigation")
         self.navigation.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -128,10 +130,10 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
         footer.setWordWrap(True)
         side.addWidget(footer)
         outer.addWidget(sidebar)
+        self.wide_only = (name, motto, footer)
 
-        content = QWidget()
+        self.content = content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 27, 32, 20)
         layout.setSpacing(8)
         self.page_title = QLabel(objectName="pageTitle")
         self.page_subtitle = QLabel(objectName="muted")
@@ -161,6 +163,9 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
         if not saves:
             for title in ("Productivity", "Reminders", "History & privacy"):
                 self.navigation.item(self.page_index(title)).setHidden(True)
+        self.compact = None
+        self.setMinimumWidth(NARROWEST)
+        self.fit_sidebar()
         self.navigation.currentRowChanged.connect(self.select_page)
         self.tabs.currentChanged.connect(self.navigation.setCurrentRow)
         self.navigation.setCurrentRow(0)
@@ -196,8 +201,33 @@ class Dashboard(OverviewPage, CarePage, WardrobePage, TasksPage, RemindersPage, 
         scroll.setWidget(page)
         index = self.tabs.addTab(scroll, title)
         self.page_descriptions.append(description)
-        self.navigation.addItem(QListWidgetItem(navigation_icon(title), title))
+        item = QListWidgetItem(navigation_icon(title), title)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, title)
+        self.navigation.addItem(item)
         return index
+
+    def fit_sidebar(self):
+        """In a small window the sidebar shows only its icons, so the pages have room."""
+        compact = self.width() < ROOMY
+        if compact == self.compact:
+            return
+        self.compact = compact
+        self.sidebar.setFixedWidth(64 if compact else 205)
+        side = 10 if compact else 16
+        self.sidebar.layout().setContentsMargins(side, 26, side, 20)
+        margin = 16 if compact else 32
+        self.content.layout().setContentsMargins(margin, 27, margin, 20)
+        for label in self.wide_only:
+            label.setVisible(not compact)
+        for index in range(self.navigation.count()):
+            title, item = self.tabs.tabText(index), self.navigation.item(index)
+            item.setText("" if compact else title)
+            item.setToolTip(title if compact else "")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "compact"):
+            self.fit_sidebar()
 
     def page_index(self, title):
         return next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == title)

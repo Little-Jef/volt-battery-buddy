@@ -13,6 +13,7 @@ class TasksPage:
         box.setSpacing(14)
         focus_card, focus_box = self.card("Focus", "Take 25 minutes for one thing at a time.")
         self.summary = QLabel()
+        self.summary.setWordWrap(True)
         focus_box.addWidget(self.summary)
         self.focus_countdown = CountdownDisplay()
         focus_box.addWidget(self.focus_countdown)
