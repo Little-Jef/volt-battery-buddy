@@ -12,7 +12,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF, QRadialGradient)
 
-import outfits
+from volt_buddy.character import outfits
 
 # name: (starting value, stiffness, damping). Lower damping wobbles for longer.
 SPRINGS = {

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PyQt6.QtCore import QObject, QPoint, QPointF, QRect, Qt, pyqtSignal  # noqa: E402
 from PyQt6 import sip  # noqa: E402
@@ -21,18 +21,15 @@ from PyQt6.QtGui import QCursor, QImage, QPainter  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
-import battery  # noqa: E402
-import battery_limit  # noqa: E402
-import buddy  # noqa: E402
-import desktop  # noqa: E402
-import night  # noqa: E402
-import outfits  # noqa: E402
-import panel  # noqa: E402
-import system  # noqa: E402
-from desktop import Window  # noqa: E402
-from menu import Menu  # noqa: E402
-from mind import Mind  # noqa: E402
-from rig import FACE, MOODS, SPRINGS, Rig  # noqa: E402
+from volt_buddy import buddy  # noqa: E402
+from volt_buddy.character import outfits  # noqa: E402
+from volt_buddy.character.mind import Mind  # noqa: E402
+from volt_buddy.character.rig import FACE, MOODS, SPRINGS, Rig  # noqa: E402
+from volt_buddy.computer import desktop, system  # noqa: E402
+from volt_buddy.computer.desktop import Window  # noqa: E402
+from volt_buddy.power import battery, battery_limit  # noqa: E402
+from volt_buddy.windows import night, panel  # noqa: E402
+from volt_buddy.windows.menu import Menu  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 BATTERY = {"percent": 60, "status": "Discharging", "plugged": False, "health": 86,
@@ -1691,7 +1688,7 @@ class VoltTest(unittest.TestCase):
         self.assertEqual(self.volt.message, ("Bye bye!", "Mouse + keys", "usb"))
 
     def test_tells_gadgets_from_drives(self):
-        import senses
+        from volt_buddy.computer import senses
         def device(*parts, device_class="00", removable="removable"):
             folder = Path(tempfile.mkdtemp())
             (folder / "bDeviceClass").write_text(device_class)

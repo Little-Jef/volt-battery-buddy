@@ -12,41 +12,18 @@ license = "MIT"
 dependencies = ["PyQt6"]
 
 [project.scripts]
-volt = "remote:main"
-volt-battery-buddy = "buddy:main"
-volt-battery-diagnose = "battery_limit:diagnose_main"
+volt = "volt_buddy.remote:main"
+volt-battery-buddy = "volt_buddy.buddy:main"
+volt-battery-diagnose = "volt_buddy.power.battery_limit:diagnose_main"
 
-[tool.setuptools]
-py-modules = [
-    "awake",
-    "battery",
-    "battery_limit",
-    "buddy",
-    "companion_data",
-    "companion_metrics",
-    "companion_native",
-    "companion_overlay",
-    "companion_panel",
-    "desktop",
-    "menu",
-    "mind",
-    "night",
-    "outfits",
-    "panel",
-    "prop",
-    "remote",
-    "rig",
-    "senses",
-    "system",
-    "tricks",
-]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+volt_buddy = ["volt.png"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["packaging/volt.desktop"]
-"share/icons/hicolor/512x512/apps" = ["volt.png"]
-"share/volt-battery-buddy" = [
-    "battery_limit.py",
-    "install_service.sh",
-    "volt.png",
-    "volt-charge-limit.service",
-]
+"share/icons/hicolor/512x512/apps" = ["src/volt_buddy/volt.png"]
+"share/volt-battery-buddy" = ["install_service.sh", "volt-charge-limit.service"]
+"share/volt-battery-buddy/src/volt_buddy/power" = ["src/volt_buddy/power/battery_limit.py"]

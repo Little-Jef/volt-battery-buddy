@@ -1,11 +1,14 @@
 """Tests for local companion data; no real desktop or user data is touched."""
 import stat
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from companion_data import RETENTION, Store
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from volt_buddy.dashboard.data import RETENTION, Store  # noqa: E402
 
 
 class StoreTest(unittest.TestCase):

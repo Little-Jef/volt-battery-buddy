@@ -10,9 +10,13 @@ import os
 import socket
 import sys
 import time
+from pathlib import Path
 
-import battery
-from tricks import TRICK_LIST
+if __name__ == "__main__" and not __package__:  # started by its path, as the volt script does
+    sys.path[0] = str(Path(__file__).resolve().parent.parent)
+
+from volt_buddy.character.tricks import TRICK_LIST  # noqa: E402
+from volt_buddy.power import battery  # noqa: E402
 
 
 def address():

@@ -8,15 +8,16 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PyQt6.QtCore import QPointF, QRect
 from PyQt6.QtGui import QCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QPushButton
 
-from prop import TrickEffects
-from tricks import SKYWRITING_TRAIL_HEIGHT, TRICK_LIST, juggling_frame, skywriting_frame, trick_frame
+from volt_buddy.character.prop import TrickEffects
+from volt_buddy.character.tricks import (SKYWRITING_TRAIL_HEIGHT, TRICK_LIST, juggling_frame,
+                                         skywriting_frame, trick_frame)
 
 app = QApplication.instance() or QApplication([])
 
@@ -62,7 +63,7 @@ class TrickChoreographyTest(unittest.TestCase):
                     self.assertEqual(end.opacity, 1)
 
     def test_terminal_help_lists_every_supported_trick(self):
-        result = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "remote.py"),
+        result = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "src/volt_buddy/remote.py"),
                                  "trick", "--help"], check=True, capture_output=True, text=True, timeout=5)
         for trick in TRICK_LIST:
             self.assertIn(trick.name, result.stdout)

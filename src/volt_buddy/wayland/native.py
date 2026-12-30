@@ -8,10 +8,10 @@ import uuid
 
 from PyQt6.QtCore import QObject, QProcess, QTimer
 
-import battery
-from companion_data import Store
-from companion_panel import CompanionPanel
-from senses import Senses
+from volt_buddy.computer.senses import Senses
+from volt_buddy.dashboard.data import Store
+from volt_buddy.dashboard.window import CompanionPanel
+from volt_buddy.power import battery
 
 
 class NativeCompanion(QObject):
@@ -124,7 +124,7 @@ class NativeCompanion(QObject):
             return
         os.environ["QSG_RENDER_LOOP"] = "basic"
         try:
-            from companion_overlay import NativeOverlay
+            from volt_buddy.wayland.overlay import NativeOverlay
             self.overlay = NativeOverlay(self.show, self.pet_closed, self.info)
         except (ImportError, OSError, RuntimeError) as error:
             self.panel.report_error(f"Could not start the experimental pet: {error}")

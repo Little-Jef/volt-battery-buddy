@@ -7,8 +7,8 @@ import time
 from datetime import date
 from pathlib import Path
 
-import battery_limit
-from battery_limit import read_text
+from volt_buddy.power import battery_limit
+from volt_buddy.power.battery_limit import read_text
 
 DATA = Path.home() / ".local/share/battery-buddy"
 SETTINGS = DATA / "settings.json"

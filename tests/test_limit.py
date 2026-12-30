@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-import battery_limit as limit  # noqa: E402
+from volt_buddy.power import battery_limit as limit  # noqa: E402
 
 READ = "[0x0, 0x8001, 0x1, 0x3, 0x2, {0x00, 0x00, 0x00, 0x00}]"
 WRITE = ("[0x0, {0x84, 0x01, 0x00, 0x00}, {0x01, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x00, 0x00}, "
@@ -235,7 +235,7 @@ class StandardTest(unittest.TestCase):
             self.run_command("80")
 
     def test_battery_readings_on_different_laptops(self):
-        import battery
+        from volt_buddy.power import battery
         self.assertEqual(battery.read()["status"], "No battery")
         self.supply("AC", type="Mains", online=0)
         self.supply("usb", type="USB", online=1)  # the real charger has the last word

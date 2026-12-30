@@ -7,14 +7,14 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PyQt6.QtCore import QPoint, QRect, Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from menu import EDGE_ROOM, HEADER, ROW, Item, Menu
+from volt_buddy.windows.menu import EDGE_ROOM, HEADER, ROW, Item, Menu
 
 
 app = QApplication.instance() or QApplication([])

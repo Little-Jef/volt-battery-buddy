@@ -12,7 +12,7 @@ from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.dont_write_bytecode = True
 DOCS = Path(__file__).resolve().parent
-sys.path.insert(0, str(DOCS.parent))
+sys.path.insert(0, str(DOCS.parent / "src"))
 
 from PIL import Image  # noqa: E402
 from PyQt6.QtCore import QBuffer, QPointF, QRectF, Qt  # noqa: E402
@@ -20,11 +20,10 @@ from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap  # noqa:
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
-import battery  # noqa: E402
-import battery_limit  # noqa: E402
-import buddy  # noqa: E402
-import panel  # noqa: E402
-from rig import DIP, Rig  # noqa: E402
+from volt_buddy import buddy  # noqa: E402
+from volt_buddy.character.rig import DIP, Rig  # noqa: E402
+from volt_buddy.power import battery, battery_limit  # noqa: E402
+from volt_buddy.windows import panel  # noqa: E402
 
 random.seed(7)
 folder = Path(tempfile.mkdtemp())

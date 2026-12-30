@@ -7,9 +7,9 @@ from PyQt6.QtGui import QPainter, QRegion
 from PyQt6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PyQt6.QtQuick import QQuickPaintedItem
 
-import battery
-import outfits
-from rig import Rig
+from volt_buddy.character import outfits
+from volt_buddy.character.rig import Rig
+from volt_buddy.power import battery
 
 
 class WalkingPortrait(QQuickPaintedItem):

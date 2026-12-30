@@ -1,13 +1,12 @@
-#!/usr/bin/env python3
 """Volt: a little bat who lives on your desktop and holds up your battery status.
 
-Run:  python3 buddy.py
+Run:  sh start.sh
 Click Volt for the panel, double-click for a trick, right-click for the menu.
 Drag or throw him, or stroke his head with the mouse. Minimized, he hides in
 the corner: hover to see the battery, click to bring him back.
 
-This file decides what Volt does. rig.py is how he looks and moves, desktop.py
-is what he can sense about your windows, and panel.py is the pop-up.
+This file decides what Volt does. character/ is how he looks and moves, computer/ is
+what he can sense, and windows/ and dashboard/ are what opens when you click him.
 """
 import logging
 import math
@@ -26,24 +25,22 @@ from PyQt6.QtCore import QLockFile, QPointF, QRect, QSocketNotifier, Qt, QTimer
 from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
-import battery
-import battery_limit
-from awake import Awake
-from companion_data import Store
-from companion_panel import CompanionPanel
-import night
-import outfits
-import remote
-from desktop import FLOATING, Desktop, monitor_at, monitors
-from menu import Item, Menu
-from mind import Mind
-from panel import Panel
-from prop import Bug, PlayToken, Stick, TrickEffects, paint_monitor
-from rig import ANCHOR as FEET
-from rig import CANVAS as SIZE
-from rig import DIP, Rig, clamp
-from senses import Senses
-from tricks import SKYWRITING_TRAIL_HEIGHT, TRICK_BY_NAME, juggling_frame, trick_frame
+from volt_buddy import remote
+from volt_buddy.character import outfits
+from volt_buddy.character.mind import Mind
+from volt_buddy.character.prop import Bug, PlayToken, Stick, TrickEffects, paint_monitor
+from volt_buddy.character.rig import ANCHOR as FEET, CANVAS as SIZE, DIP, Rig, clamp
+from volt_buddy.character.tricks import (SKYWRITING_TRAIL_HEIGHT, TRICK_BY_NAME, juggling_frame,
+                                         trick_frame)
+from volt_buddy.computer.awake import Awake
+from volt_buddy.computer.desktop import FLOATING, Desktop, monitor_at, monitors
+from volt_buddy.computer.senses import Senses
+from volt_buddy.dashboard.data import Store
+from volt_buddy.dashboard.window import CompanionPanel
+from volt_buddy.power import battery, battery_limit
+from volt_buddy.windows import night
+from volt_buddy.windows.menu import Item, Menu
+from volt_buddy.windows.panel import Panel
 
 HEADROOM = 206             # space he needs above a window to stand on it
 HALF = 62                  # half the width of his sign
@@ -2725,7 +2722,7 @@ def main():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     if app.platformName().startswith("wayland") and not os.environ.get("DISPLAY"):
-        from companion_native import NativeCompanion
+        from volt_buddy.wayland.native import NativeCompanion
 
         try:
             companion = NativeCompanion()
@@ -2755,6 +2752,3 @@ def main():
     buddy.show()
     sys.exit(app.exec())
 
-
-if __name__ == "__main__":
-    main()

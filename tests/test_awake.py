@@ -6,12 +6,12 @@ from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PyQt6.QtCore import QCoreApplication  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
-import awake  # noqa: E402
+from volt_buddy.computer import awake  # noqa: E402
 
 app = QCoreApplication.instance() or QApplication([])
 XFCE, POWER = "org.xfce.ScreenSaver", "org.freedesktop.PowerManagement"

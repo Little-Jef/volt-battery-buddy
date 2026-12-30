@@ -5,8 +5,6 @@ import math
 import os
 import sqlite3
 import shutil
-import site
-import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -22,13 +20,14 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDateTimeEdit, QDialo
                              QGraphicsOpacityEffect, QSlider, QSpinBox,
                              QToolButton, QVBoxLayout, QWidget)
 
-import battery
-import outfits
-from companion_data import RETENTION, SAMPLE_PERIOD
-from companion_metrics import Sampler
-from prop import paint_trick_effects
-from rig import FACE, Rig
-from tricks import TRICK_BY_NAME, TRICK_LIST, juggling_frame, trick_frame
+import volt_buddy
+from volt_buddy.character import outfits
+from volt_buddy.character.prop import paint_trick_effects
+from volt_buddy.character.rig import FACE, Rig
+from volt_buddy.character.tricks import TRICK_BY_NAME, TRICK_LIST, juggling_frame, trick_frame
+from volt_buddy.dashboard.data import RETENTION, SAMPLE_PERIOD
+from volt_buddy.dashboard.metrics import Sampler
+from volt_buddy.power import battery
 
 
 BACKLIGHTS = Path("/sys/class/backlight")
@@ -152,11 +151,7 @@ def navigation_icon(title):
 
 
 def volt_face_icon(size=40):
-    image = QPixmap(os.path.join(os.path.dirname(__file__), "volt.png"))
-    for prefix in (sys.prefix, site.getuserbase()):
-        if not image.isNull():
-            break
-        image.load(os.path.join(prefix, "share", "volt-battery-buddy", "volt.png"))
+    image = QPixmap(str(Path(volt_buddy.__file__).with_name("volt.png")))
     if image.isNull():
         return QPixmap()
     return image.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,

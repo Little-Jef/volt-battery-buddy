@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-import battery  # noqa: E402
-import remote  # noqa: E402
+from volt_buddy import remote  # noqa: E402
+from volt_buddy.power import battery  # noqa: E402
 
 INFO = {"percent": 80, "status": "Not charging", "plugged": True, "health": 86, "watts": 0.0,
         "hours": None}

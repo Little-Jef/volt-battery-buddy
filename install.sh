@@ -17,7 +17,7 @@ stop_volt() {  # only the installed copy
     for process in /proc/[0-9]*; do
         [ "$(readlink "$process/cwd" 2>/dev/null)" = "$app" ] || continue
         case "$(tr '\0' ' ' < "$process/cmdline" 2>/dev/null)" in
-            *python3\ buddy.py*) kill "${process#/proc/}" 2>/dev/null || true ;;
+            *python3\ src/volt_buddy*|*python3\ buddy.py*) kill "${process#/proc/}" 2>/dev/null || true ;;
         esac
     done
 }
@@ -174,8 +174,18 @@ fi
 if [ "$here" != "$app" ]; then
     stop_volt
     mkdir -p "$app"
-    cp "$here"/*.py "$here"/*.sh "$here"/volt "$here"/volt.png "$here"/volt-charge-limit.service \
-       "$here"/LICENSE "$app/"
+    # Up to version 2.2 the code was right in this folder.
+    for old in awake battery battery_limit buddy companion_data companion_metrics companion_native \
+               companion_overlay companion_panel desktop make_icon menu mind night outfits panel \
+               prop remote rig senses system tricks; do
+        rm -f "$app/$old.py"
+    done
+    rm -f "$app/make_release.sh" "$app/volt.png"
+    rm -rf "$app/src/volt_buddy" "$app/__pycache__"
+    mkdir -p "$app/src"
+    cp -r "$here/src/volt_buddy" "$app/src/"
+    cp "$here"/*.sh "$here"/volt "$here"/volt-charge-limit.service "$here"/LICENSE "$app/"
+    ln -s src/volt_buddy/power/battery_limit.py "$app/battery_limit.py"  # a short path to type
     chmod +x "$app/start.sh" "$app/volt"
 fi
 mkdir -p "$HOME/.local/bin"
@@ -191,7 +201,7 @@ Type=Application
 Name=Volt
 Comment=Your Linux desktop companion
 Exec="$app/start.sh"
-Icon=$app/volt.png
+Icon=$app/src/volt_buddy/volt.png
 Categories=Utility;
 ENTRY
 if [ -e "$login" ]; then  # an older copy started at login, so point that at this one

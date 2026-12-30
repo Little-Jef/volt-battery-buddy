@@ -9,10 +9,10 @@ from PyQt6.QtCore import QProcess, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-import battery
-import system
-from desktop import FLOATING, monitor_at
-from panel import STYLE, Choice
+from volt_buddy.computer import system
+from volt_buddy.computer.desktop import FLOATING, monitor_at
+from volt_buddy.power import battery
+from volt_buddy.windows.panel import STYLE, Choice
 
 LOOK = 2000              # milliseconds spent watching how busy everything is
 BUSY, BIG = 2, 0.4       # percent of the processor, or GB of memory, that makes a program heavy

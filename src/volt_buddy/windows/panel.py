@@ -13,12 +13,12 @@ from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QHBoxLayout, QLabel,
                              QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
-import battery
-import battery_limit
-from desktop import FLOATING, monitor_at
-from system import System
+from volt_buddy.computer.desktop import FLOATING, monitor_at
+from volt_buddy.computer.system import System
+from volt_buddy.power import battery, battery_limit
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[3]  # the project folder, unless pip installed him
+LIMIT_SCRIPT = Path(battery_limit.__file__).resolve()
 INSTALLED = Path("/usr/local/lib/volt/battery_limit.py")  # the startup service's own copy
 AUTOSTART = Path.home() / ".config/autostart/battery-buddy.desktop"
 MARGIN = 24  # room around the panel for the pop to overshoot into
@@ -803,10 +803,10 @@ class Panel(QWidget):
         self.job = QProcess(self)
         self.job.finished.connect(self.helper_done)
         self.job.errorOccurred.connect(self.helper_failed)
-        script = str(INSTALLED if INSTALLED.exists() else HERE / "battery_limit.py")
+        script = str(INSTALLED if INSTALLED.exists() else LIMIT_SCRIPT)
         line = ["pkexec", system_python(), "-I", script, command]
         if command == "status" and battery_limit.method() in ("standard", "lenovo"):
-            line = [sys.executable, "-I", str(HERE / "battery_limit.py"), command]
+            line = [sys.executable, "-I", str(LIMIT_SCRIPT), command]
         self.job.start(line[0], line[1:])
 
     def set_busy(self, busy):
